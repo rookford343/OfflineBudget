@@ -28,16 +28,18 @@ def _freeze_today(monkeypatch, fixed: date) -> None:
             return fixed
     monkeypatch.setattr("backend.services.forecast_engine.date", _FixedDate)
     monkeypatch.setattr("backend.services.budget_snapshot.date", _FixedDate)
+    monkeypatch.setattr("backend.services.summary_generator.date", _FixedDate)
 
 
-def _scenario(db, monkeypatch, today: date, due: date | None, balance_due="1500.00", pay_day=15):
+def _scenario(db, monkeypatch, today: date, due: date | None, balance_due="1500.00", pay_day=15,
+              balance="2000.00", pay_start=date(2026, 1, 1)):
     _freeze_today(monkeypatch, today)
     user = models.User(username="truelow", hashed_password="x", display_name="T")
     db.add(user)
     db.flush()
     account = models.Account(
         user_id=user.id, name="Checking", type=models.AccountType.checking,
-        current_balance=Decimal("2000.00"),
+        current_balance=Decimal(balance),
     )
     db.add(account)
     db.flush()
@@ -52,7 +54,7 @@ def _scenario(db, monkeypatch, today: date, due: date | None, balance_due="1500.
         user_id=user.id, account_id=account.id, name="Paycheck",
         amount=Decimal("2000.00"), type=models.RecurringType.income,
         frequency=models.RecurringFrequency.monthly, day_of_month=pay_day,
-        start_date=date(2026, 1, 1),
+        start_date=pay_start,
     ))
     db.commit()
     return user, account
@@ -152,3 +154,83 @@ def test_dip_card_falls_back_to_the_matched_card_without_the_prefix():
     assert budget_snapshot._dip_cards([day], [card]) == ["Sapphire"]
     # No match at all: the raw name is the last resort.
     assert budget_snapshot._dip_cards([day], []) == ["Sapphire autopay"]
+
+
+TODAY = date(2026, 3, 20)
+LATER = date(2026, 3, 16)  # no paycheck inside the 45-day lookback
+
+
+def _email(db, user, snap_account=None):
+    from backend.services.summary_generator import email_subject, generate_daily_summary
+    out: list = []
+    user.email = "reader@example.com"
+    db.commit()
+    html, text = generate_daily_summary(db, user, snapshot_out=out)
+    return html, text, email_subject(out[0], TODAY, False)
+
+
+def test_locked_dip_under_cushion_is_ok_status(db_session, monkeypatch):
+    """The true low (500.00) is under the 1,000.00 cushion, above 0, and inside
+    a locked dip: shown, labelled, and no alarm."""
+    user, account = _scenario(db_session, monkeypatch, TODAY, date(2026, 3, 25), pay_start=LATER)
+    snap = compute_budget_snapshot(db_session, user, account.id, as_of=TODAY)
+    assert Decimal("0") < snap.lookahead_minimum < snap.safety_cushion
+    assert snap.lookahead_minimum_note is not None
+    assert snap.lookahead_status == "ok"
+    bucket = next(w for w in snap.weekly_lows if w.date == snap.lookahead_minimum_date)
+    assert bucket.note is not None and bucket.status == "ok"
+    _, _, subject = _email(db_session, user)
+    assert "Heads up: low point ahead" not in subject
+
+
+def test_locked_dip_below_zero_is_danger(db_session, monkeypatch):
+    user, account = _scenario(db_session, monkeypatch, TODAY, date(2026, 3, 25), balance="1200.00", pay_start=LATER)
+    snap = compute_budget_snapshot(db_session, user, account.id, as_of=TODAY)
+    assert snap.lookahead_minimum < 0
+    assert snap.lookahead_minimum_note is not None
+    assert snap.lookahead_status == "danger"
+    bucket = next(w for w in snap.weekly_lows if w.date == snap.lookahead_minimum_date)
+    assert bucket.status == "danger"
+
+
+def test_unlocked_low_under_cushion_still_warns(db_session, monkeypatch):
+    user, account = _scenario(db_session, monkeypatch, TODAY, None, balance_due="0.00",
+                              balance="600.00", pay_start=LATER)
+    snap = compute_budget_snapshot(db_session, user, account.id, as_of=TODAY)
+    assert Decimal("0") < snap.lookahead_minimum < snap.safety_cushion
+    assert snap.lookahead_minimum_note is None
+    assert snap.lookahead_status == "warning"
+
+
+def test_explain_note_says_includes(db_session, monkeypatch):
+    user, account = _scenario(db_session, monkeypatch, TODAY, date(2026, 3, 25))
+    snap = compute_budget_snapshot(db_session, user, account.id, as_of=TODAY)
+    for key in ("lookahead_minimum", "next_month_minimum"):
+        note = snap.explain[key].rows[0].note
+        if key == "next_month_minimum" and snap.next_month_minimum_note is None:
+            assert "Excludes" not in note
+            continue
+        assert f"Includes the {CARD} statement payment" in note
+        assert "Excludes" not in note
+    assert "Excludes the already-scheduled card payoff" in snap.explain["safety_margin"].rows[0].note
+
+
+def test_email_lowest_row_has_note(db_session, monkeypatch):
+    user, account = _scenario(db_session, monkeypatch, TODAY, date(2026, 3, 25))
+    html, text, _ = _email(db_session, user)
+    assert f"after the {CARD} statement payment" in html
+    assert f"after the {CARD} statement payment" in text
+
+
+def test_two_card_dip_names_latest_card():
+    from types import SimpleNamespace as NS
+
+    def day(*txs):
+        return NS(transactions=list(txs))
+
+    def pay(name):
+        return NS(name=f"CC Payment: {name}", is_cc_locked=True, is_actual=False,
+                  amount=Decimal("-100.00"), type="expense")
+    cards = [NS(name="Alpha", last_four=None), NS(name="Beta", last_four=None)]
+    days = [day(), day(pay("Alpha")), day(), day(pay("Beta")), day()]
+    assert budget_snapshot._dip_cards(days, cards) == [None, "Alpha", "Alpha", "Beta", "Beta"]

@@ -168,7 +168,8 @@ def _dip_cards(days: list, active_cards: list) -> list[str | None]:
             and any(card_matches_description(c, t.name) for c in active_cards)
             for t in day.transactions
         )
-        if is_payoff and not in_dip:
+        if is_payoff:
+            # The LATEST locked payoff at or before this day names the card.
             current = _payoff_card(day)
         if is_payoff:
             in_dip = True
@@ -226,8 +227,19 @@ def _floor_minimum(
     return low.projected_balance, low.date
 
 
+def _weekly_status(amount: Decimal, note: str | None, cushion: Decimal) -> str:
+    """A low inside a locked statement-payment dip (it has a cause note) never
+    raises the cushion alarm (owner, 2026-11-29: "Show it, no alarm"); only
+    below $0 is it "danger". Any other low uses the cushion rule."""
+    if note is not None:
+        return "danger" if amount < 0 else "ok"
+    return cushion_status(amount, cushion)
+
+
 def _weekly_lows(window: LookaheadWindow, as_of: date, cushion: Decimal) -> list[WeeklyLow]:
     """Lowest unmasked balance per rolling 7-day bucket starting at `as_of`.
+    On the display walk nothing is masked (since 2026-11-29), so a bucket
+    holding a locked statement-payment dip reports the dip, with a cause note.
     The last bucket ends on the window's last day and may be shorter. A bucket
     with no unmasked day is a gap (amount/date None), never $0. Ties go to the
     earliest day."""
@@ -243,10 +255,11 @@ def _weekly_lows(window: LookaheadWindow, as_of: date, cushion: Decimal) -> list
         cands = [d for d in live if start <= d.date <= end and id(d) in unmasked]
         if cands:
             low = min(cands, key=lambda d: (d.projected_balance, d.date))
+            note = _cause_note(window, low.date)
             out.append(WeeklyLow(
                 start=start, end=end, amount=low.projected_balance, date=low.date,
-                status=cushion_status(low.projected_balance, cushion),
-                note=_cause_note(window, low.date),
+                status=_weekly_status(low.projected_balance, note, cushion),
+                note=note,
             ))
         else:
             out.append(WeeklyLow(start=start, end=end))
@@ -407,8 +420,9 @@ def _next_month_minimum(
     """The lowest projected checking balance within the calendar month after
     as_of, read from the SAME days/mask `_lookahead_window` already built --
     next month always sits inside the rolling 3-month window, so this never
-    triggers a second build_forecast call. Same floor_mask locked-payoff
-    exclusion as the 3-month figure, just restricted to next month's days.
+    triggers a second build_forecast call. Read off the display walk, which is
+    unmasked (since 2026-11-29), so a locked statement-payment dip in next
+    month IS the reported low; only Safety Margin's walk still masks it.
 
     Returns (minimum, minimum_date, month_start, month_label); month_start
     (the 1st of next month) is always present, even with no forecast data to
@@ -737,7 +751,18 @@ def compute_budget_snapshot(
     safety_cushion = (
         cushion_for(user)
     )
-    display_status = lookahead_status(display_min, safety_cushion)
+    # A low inside a locked statement-payment dip shows its true amount but
+    # raises no cushion alarm (owner, 2026-11-29: "Show it, no alarm"): the
+    # cushion rule reads the masked low; only a true low below $0 is danger.
+    if display_window.days:
+        masked_display_min, _ = _floor_minimum(
+            display_window.days, display_window.locked_mask, as_of,
+        )
+    else:
+        masked_display_min = display_min
+    display_status = (
+        "danger" if display_min < 0 else lookahead_status(masked_display_min, safety_cushion)
+    )
     # Safety Margin does NOT subtract card spending -- unlike Left to
     # Spend, safety_low here (quarter_min in the history below) is a
     # CHECKING-account balance that the new spending has already flowed through (a card swipe debits checking the
@@ -896,11 +921,19 @@ def compute_budget_snapshot(
         ExplainChild(label=c.name, amount=spending.pending_by_card[c.id], note="charged but not posted yet")
         for c in fed_cards
     ]
-    def _low_note(low_date: date | None) -> str:
+    def _includes_sentence(note: str | None) -> str:
+        # "after the {card} statement payment" -> the explain's own phrasing.
+        if not note:
+            return ""
+        card = note.removeprefix("after the ").removesuffix(" statement payment")
+        return f" Includes the {card} statement payment already scheduled."
+
+    def _low_note(low_date: date | None, cause: str | None) -> str:
         return (
             "Lowest projected checking balance in the next 3 months"
             + (f", on {low_date:%b %-d}" if low_date else "")
-            + ". Excludes the already-scheduled card payoff."
+            + "."
+            + _includes_sentence(cause)
         )
     # Safety Margin's starting low is next month's lowest point, from its own
     # walk, which leaves this month's not-yet-charged card bills out (they're
@@ -963,14 +996,15 @@ def compute_budget_snapshot(
             .divide("Days left this week", Decimal(days_left_in_week))
             .build(safety_margin_today),
         "lookahead_minimum": ExplainBuilder("3-month lowest point")
-            .start("Lowest projected checking balance", display_min, note=_low_note(display_min_date),
+            .start("Lowest projected checking balance", display_min, note=_low_note(display_min_date, _cause_note(display_window, display_min_date)),
                    informational_children=lookahead_informational_children)
             .build(display_min),
         "next_month_minimum": ExplainBuilder(f"Lowest point in {next_month_label}")
             .start("Lowest projected checking balance", next_month_min,
                    note="Lowest projected checking balance next month"
                         + (f", on {next_month_min_date:%b %-d}" if next_month_min_date else "")
-                        + ". Excludes the already-scheduled card payoff.",
+                        + "."
+                        + _includes_sentence(_cause_note(display_window, next_month_min_date)),
                    informational_children=_cc_line_children(
                        display_window.days, as_of, next_month_min_date))
             .build(next_month_min),

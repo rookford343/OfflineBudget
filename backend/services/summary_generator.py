@@ -147,6 +147,15 @@ def _lookahead_warning(snap) -> str | None:
     return None
 
 
+def _row_note(snap, label: str) -> str | None:
+    """The cause note ("after the {card} statement payment") for a
+    _lowest_balance_rows row: the 3-month note on the 3-month row, else next
+    month's. A combined row is both lows, so next month's note applies."""
+    if "next 3 months" in label and "next month" not in label.lower():
+        return getattr(snap, "lookahead_minimum_note", None)
+    return getattr(snap, "next_month_minimum_note", None)
+
+
 def _is_lookahead_row(label: str) -> bool:
     """Whether a _lowest_balance_rows row carries the 3-month low (alone or
     combined with next month's) -- the row the cushion warning belongs to."""
@@ -586,6 +595,10 @@ def generate_daily_summary(
         for i, (label, amount, d) in enumerate(lowest_rows):
             row_color = "#dc2626" if amount < 0 else "#0f172a"
             warning_html = ""
+            note = _row_note(snap, label)
+            note_html = (
+                f" <span class='ob-muted' style='color:#64748b'>&middot; {note}</span>" if note else ""
+            )
             if lookahead_warning and _is_lookahead_row(label):
                 row_color = lookahead_color
                 warning_html = (
@@ -595,13 +608,13 @@ def generate_daily_summary(
                 )
                 attention_items.append(
                     f"<p style='margin:0;font-size:13px;{_WRAP}'>{label}: {fmt(amount)} on "
-                    f"{d.strftime('%b %-d')} &middot; {lookahead_warning}</p>"
+                    f"{d.strftime('%b %-d')} &middot; {lookahead_warning}{note_html}</p>"
                 )
             row_cls = "ob-neg" if row_color == "#dc2626" else "ob-amber" if row_color == "#d97706" else "ob-ink"
             lowest_html_parts.append(
                 f"<p class='ob-muted' style='color:#64748b;font-size:13px;margin:{'10px' if i == 0 else '6px'} 0 0;"
                 f"{_WRAP}'>{label}: "
-                f"<b class='{row_cls}' style='color:{row_color}'>{fmt(amount)}</b> on {d.strftime('%b %-d')}{warning_html}</p>"
+                f"<b class='{row_cls}' style='color:{row_color}'>{fmt(amount)}</b> on {d.strftime('%b %-d')}{note_html}{warning_html}</p>"
                 + _since_html(_lowest_row_since(label, since), "2px 0 0")
             )
             if i == 0 and move_line:
@@ -779,6 +792,7 @@ def generate_daily_summary(
         lowest_text = "".join(
             f"  {label}: {fmt(amount)} on {d.strftime('%b %-d')}"
             + (f" ({lookahead_warning})" if lookahead_warning and _is_lookahead_row(label) else "")
+            + (f" ({_row_note(snap, label)})" if _row_note(snap, label) else "")
             + ".\n"
             + _since_text(_lowest_row_since(label, since))
             + (f"  {move_line}.\n" if i == 0 and move_line else "")

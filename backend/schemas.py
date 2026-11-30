@@ -2194,8 +2194,10 @@ class CardSnapshot(BaseModel):
 
 
 class WeeklyLow(BaseModel):
-    """Lowest unmasked projected balance in one rolling 7-day bucket of the
-    display window. `amount`/`date` are None when every day is masked (a gap,
+    """Lowest projected balance in one rolling 7-day bucket of the display
+    window. The display walk is unmasked: a bucket holding a locked
+    statement-payment dip reports the dip, with `note`, and a low with a note
+    is "ok" unless below $0 (no cushion alarm). `amount`/`date` are None when every day is masked (a gap,
     never $0); `end` is inclusive."""
     start: date_type
     end: date_type
