@@ -54,12 +54,12 @@ def _set_previous(db, user, key, delta):
 def test_since_line_under_a_moved_figure(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     _add_pending(db_session, user, 2)
-    _set_previous(db_session, user, "safety_margin_week", D("-400.00"))
+    _set_previous(db_session, user, "safety_margin", D("-400.00"))
     since = _since(db_session, user)
-    line = since["safety_margin_week"]
+    line = since["safety_margin"]
     assert line in ("+$400.00 since last email", "−$400.00 since last email")
     html, text = generate_daily_summary(db_session, user, since_lines=since)
-    assert html.index("Safety Margin") < html.index(line) < html.index("Lowest")
+    assert html.index("data-ob='margin-figure'") < html.index(line) < html.index("Lowest")
     assert f"\n    {line}\n" in text
     assert text.index("Safety margin:") < text.index(line)
 
@@ -67,8 +67,8 @@ def test_since_line_under_a_moved_figure(db_session, monkeypatch):
 def test_the_documented_line_for_a_400_dollar_drop(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     _add_pending(db_session, user, 2)
-    _set_previous(db_session, user, "safety_margin_week", D("-400.00"))
-    line = _since(db_session, user)["safety_margin_week"]
+    _set_previous(db_session, user, "safety_margin", D("-400.00"))
+    line = _since(db_session, user)["safety_margin"]
     assert line == "−$400.00 since last email"
 
 
@@ -83,9 +83,9 @@ def test_the_line_is_the_signed_amount_for_both_signs(db_session, monkeypatch):
 def test_no_line_for_an_unmoved_figure(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     _add_pending(db_session, user, 1)
-    _set_previous(db_session, user, "safety_margin_week", D("-400.00"))
+    _set_previous(db_session, user, "safety_margin", D("-400.00"))
     since = _since(db_session, user)
-    assert "safety_margin_week" in since
+    assert "safety_margin" in since
     # Card pending charges never touch the checking balance: a real unmoved figure.
     assert "checking_balance" not in since
 
@@ -102,7 +102,7 @@ def test_a_cent_is_a_move_and_no_change_is_not(db_session, monkeypatch):
 def test_one_corrupt_reading_drops_only_its_own_line(db_session, monkeypatch):
     from backend.services import metric_diff
     user, _ = _world(db_session, monkeypatch)
-    _set_previous(db_session, user, "safety_margin_week", D("-400.00"))
+    _set_previous(db_session, user, "safety_margin", D("-400.00"))
     _set_previous(db_session, user, "spendable_week", D("-25.00"))
     real = metric_diff.signed_money
 
@@ -113,7 +113,7 @@ def test_one_corrupt_reading_drops_only_its_own_line(db_session, monkeypatch):
 
     monkeypatch.setattr(metric_diff, "signed_money", flaky)
     since = _since(db_session, user)
-    assert "safety_margin_week" not in since
+    assert "safety_margin" not in since
     assert "spendable_week" in since
 
 
@@ -155,15 +155,15 @@ def test_spendable_card_prints_its_line(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     html, text = generate_daily_summary(db_session, user, since_lines=_marked())
     # Restyle: Safety Margin leads the hero, Spendable follows it.
-    assert html.index("Safety Margin") < html.index("Spendable this week") < html.index("MARK-spendable_week")
+    assert html.index("data-ob='margin-figure'") < html.index("Spendable this week") < html.index("MARK-spendable_week")
     assert text.index("Safety margin:") < text.index("Spendable this week:") < text.index("    MARK-spendable_week\n")
 
 
 def test_safety_margin_card_prints_its_line(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     html, text = generate_daily_summary(db_session, user, since_lines=_marked())
-    assert html.index("Safety Margin") < html.index("MARK-safety_margin_week") < html.index("Lowest")
-    assert text.index("Safety margin:") < text.index("    MARK-safety_margin_week\n") < text.index("Monthly:")
+    assert html.index("data-ob='margin-figure'") < html.index("MARK-safety_margin") < html.index("Lowest")
+    assert text.index("Safety margin:") < text.index("    MARK-safety_margin\n") < text.index("Monthly:")
 
 
 def test_each_lowest_balance_row_prints_its_line(db_session, monkeypatch):
@@ -234,7 +234,7 @@ def test_email_snapshot_saved_only_after_a_send(db_session, monkeypatch):
 def test_the_email_carries_lines_and_still_goes_when_history_breaks(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     _add_pending(db_session, user, 2)
-    _set_previous(db_session, user, "safety_margin_week", D("-400.00"))
+    _set_previous(db_session, user, "safety_margin", D("-400.00"))
     bodies = []
 
     def send(db, to, subject, html, text, *a, **kw):
@@ -271,6 +271,8 @@ def _explained(db, user, keys=None, receipt_keys=frozenset()):
 def _moved_world(db, monkeypatch, pending=2):
     user, _ = _world(db, monkeypatch)
     _add_pending(db, user, pending)
+    _set_previous(db, user, "safety_margin", D("-400.00"))
+    # The weekly reading is still tracked (metric_diff derives from it).
     _set_previous(db, user, "safety_margin_week", D("-400.00"))
     return user
 
@@ -280,13 +282,13 @@ def test_section_follows_the_hero_with_label_delta_and_cause(db_session, monkeyp
     changes = _explained(db_session, user)
     html, text = generate_daily_summary(db_session, user, since_changes=changes)
     # Restyle: "what changed" now sits right after the hero / Needs attention.
-    assert html.index("Safety Margin") < html.index(CHANGES_TITLE) < html.index("Checking Accounts")
+    assert html.index("data-ob='margin-figure'") < html.index(CHANGES_TITLE) < html.index("Checking Accounts")
     block = html[html.index(CHANGES_TITLE):html.index("Checking Accounts")]
-    assert "Safety Margin (this week)" in block and "−$400.00" in block
+    assert "Safety Margin" in block and "−$400.00" in block
     assert "new pending Test Visa charges" in block
     tail = text[text.index(CHANGES_TITLE.upper()):text.index("CHECKING ACCOUNTS")]
     assert tail.rstrip().splitlines()[-1].startswith("    ")
-    assert "Safety Margin (this week)" in tail and "−$400.00" in tail and "new pending Test Visa" in tail
+    assert "Safety Margin" in tail and "−$400.00" in tail and "new pending Test Visa" in tail
     assert tail.index("Example Shop Number 0") < tail.index("Example Shop Number 1")
 
 
@@ -330,7 +332,7 @@ def test_a_derived_figure_points_at_its_parent(db_session, monkeypatch):
 
 def test_more_than_five_items_are_capped(db_session, monkeypatch):
     user = _moved_world(db_session, monkeypatch, pending=8)
-    changes = [c for c in _explained(db_session, user) if c.key == "safety_margin_week"]
+    changes = [c for c in _explained(db_session, user) if c.key == "safety_margin"]
     html, text = generate_daily_summary(db_session, user, since_changes=changes)
     block = html[html.index(CHANGES_TITLE):]
     assert block.count("Example Shop Number") == 5
@@ -643,7 +645,7 @@ def _math_line(label, old, new, parts=()):
 def test_receipt_figure_gets_its_own_breakdown(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     receipt = _receipt_chg(
-        "safety_margin_week", "Safety Margin (this week)",
+        "safety_margin", "Safety Margin",
         [_cause(text="new pending Test Visa charge")],
         [_math_line("Pending charges", "0.00", "400.00")],
         old="1234.56", new="834.56", delta="-400.00",
@@ -660,7 +662,7 @@ def test_receipt_figure_is_excluded_from_the_shared_reasons_list(db_session, mon
     user, _ = _world(db_session, monkeypatch)
     shared = _cause(text="Only normal reason")
     other = _chg("k1", "Figure A", [shared])
-    receipt = _receipt_chg("safety_margin_week", "Safety Margin (this week)", [_cause(text="receipt-only reason")],
+    receipt = _receipt_chg("safety_margin", "Safety Margin", [_cause(text="receipt-only reason")],
                            [], old="100.00", new="50.00", delta="-50.00")
     html, text = generate_daily_summary(db_session, user, since_changes=[other, receipt])
     top_line = text[text.index(CHANGES_TITLE.upper()):].splitlines()[1]
@@ -670,13 +672,13 @@ def test_receipt_figure_is_excluded_from_the_shared_reasons_list(db_session, mon
     # string never appears -- `.index` would raise). The receipt's own header
     # is always printed regardless of math, and it reliably marks where the
     # shared/others reasons list ends and this figure's own content begins.
-    shared_body = text[text.index(CHANGES_TITLE.upper()):text.index("Safety Margin (this week):")]
+    shared_body = text[text.index(CHANGES_TITLE.upper()):text.index("Safety Margin:")]
     assert "receipt-only reason" not in shared_body
 
 
 def test_receipt_only_change_still_renders_the_section(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
-    receipt = _receipt_chg("safety_margin_week", "Safety Margin (this week)", [_cause(text="a cause")],
+    receipt = _receipt_chg("safety_margin", "Safety Margin", [_cause(text="a cause")],
                            [], old="100.00", new="50.00", delta="-50.00")
     html, text = generate_daily_summary(db_session, user, since_changes=[receipt])
     assert CHANGES_TITLE in html and CHANGES_TITLE.upper() in text
@@ -693,7 +695,7 @@ def test_no_receipt_section_when_safety_margin_did_not_move(db_session, monkeypa
 def test_receipt_causes_are_capped_like_the_shared_list(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     causes = [_cause(text=f"Reason number {i}") for i in range(8)]
-    receipt = _receipt_chg("safety_margin_week", "Safety Margin (this week)", causes, [],
+    receipt = _receipt_chg("safety_margin", "Safety Margin", causes, [],
                            old="100.00", new="50.00", delta="-50.00")
     html, text = generate_daily_summary(db_session, user, since_changes=[receipt])
     assert "and 3 more" in html and "and 3 more" in text
@@ -701,7 +703,7 @@ def test_receipt_causes_are_capped_like_the_shared_list(db_session, monkeypatch)
 
 def test_receipt_text_is_escaped(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
-    receipt = _receipt_chg("safety_margin_week", "Safety Margin (this week)",
+    receipt = _receipt_chg("safety_margin", "Safety Margin",
                            [_cause(text="Shop <b>Bold</b>")], [], old="100.00", new="50.00", delta="-50.00")
     html, _ = generate_daily_summary(db_session, user, since_changes=[receipt])
     assert "Shop &lt;b&gt;Bold&lt;/b&gt;" in html and "<b>Bold</b>" not in html
@@ -730,21 +732,21 @@ def test_math_figures_shows_a_minus_sign_for_a_negative_value():
 
 def test_receipt_header_shows_a_minus_sign_for_a_negative_old_or_new_value(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
-    receipt = _receipt_chg("safety_margin_week", "Safety Margin (this week)", [_cause(text="a cause")], [],
+    receipt = _receipt_chg("safety_margin", "Safety Margin", [_cause(text="a cause")], [],
                            old="-50.00", new="30.00", delta="80.00")
     html, text = generate_daily_summary(db_session, user, since_changes=[receipt])
     block = html[html.index(CHANGES_TITLE):]
     # Must be the signed "−$50.00 → $30.00", not the unsigned "$50.00 →
     # $30.00" money() alone would silently produce for a negative old_value.
-    assert "Safety Margin (this week): −$50.00 → $30.00 (+$80.00)" in block
+    assert "Safety Margin: −$50.00 → $30.00 (+$80.00)" in block
     tail = text[text.index(CHANGES_TITLE.upper()):]
-    assert "Safety Margin (this week): −$50.00 → $30.00 (+$80.00)" in tail
+    assert "Safety Margin: −$50.00 → $30.00 (+$80.00)" in tail
 
 
 def test_receipt_math_line_shows_a_minus_sign_for_a_negative_value(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     receipt = _receipt_chg(
-        "safety_margin_week", "Safety Margin (this week)", [_cause(text="a cause")],
+        "safety_margin", "Safety Margin", [_cause(text="a cause")],
         [_math_line("Checking balance", "-10.00", "40.00")],
         old="100.00", new="150.00", delta="50.00",
     )
@@ -766,7 +768,7 @@ def test_safety_margin_gets_the_full_receipt_end_to_end(db_session, monkeypatch)
     changes = _explained(db_session, user, keys=None, receipt_keys=SINCE_RECEIPT_KEYS)
     html, text = generate_daily_summary(db_session, user, since_changes=changes)
     block = html[html.index(CHANGES_TITLE):]
-    assert "How the number moved" in block and "Safety Margin (this week)" in block
+    assert "How the number moved" in block and "Safety Margin" in block
     assert "How the number moved" in text[text.index(CHANGES_TITLE.upper()):]
 
 

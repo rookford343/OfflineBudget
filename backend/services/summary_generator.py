@@ -100,7 +100,7 @@ def _lowest_balance_rows(snap) -> list[tuple[str, Decimal, date]]:
 
 # The headline keys that have a place in the email, for `since_lines`.
 SINCE_SPENDABLE = "spendable_week"
-SINCE_MARGIN = "safety_margin_week"
+SINCE_MARGIN = "safety_margin"
 SINCE_NEXT_MONTH = "next_month_minimum"
 SINCE_QUARTER = "lookahead_minimum"
 SINCE_CHECKING = "checking_balance"
@@ -587,7 +587,8 @@ def generate_daily_summary(
             cycle_close = snap.safety_cycle_close_date.strftime("%b %-d")
             margin_line = (
                 f"Until {html_lib.escape(snap.safety_cycle_card)} closes {cycle_close}"
-                f" &middot; {snap.safety_cycle_days} days &middot; {margin_day_amt}/day"
+                f" &middot; {snap.safety_cycle_days} {'day' if snap.safety_cycle_days == 1 else 'days'}"
+                f" &middot; {margin_day_amt}/day"
             )
             margin_text_cycle = (
                 f"until {snap.safety_cycle_card} closes {cycle_close}, {margin_day_amt}/day"

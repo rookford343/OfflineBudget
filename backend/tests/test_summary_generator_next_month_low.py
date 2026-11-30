@@ -251,6 +251,16 @@ def test_email_safety_margin_shows_the_card_cycle(db_session):
     assert "-$9.99" not in html and "$9.99" not in html
 
 
+def test_email_cycle_line_says_1_day_when_one_day_left(db_session):
+    snap = _blank_snapshot(
+        safety_margin=Decimal("50.00"), safety_margin_per_day=Decimal("50.00"),
+        safety_cycle_card="Chase Sapphire", safety_cycle_close_date=date(2026, 10, 29), safety_cycle_days=1,
+    )
+    html, _text = _render(db_session, snap, "marginoneday")
+    assert "closes Oct 29 &middot; 1 day &middot; $50.00/day" in html
+    assert "1 days" not in html
+
+
 def test_email_safety_margin_without_cycle_is_per_day_only(db_session):
     snap = _blank_snapshot(safety_margin=Decimal("100.00"), safety_margin_per_day=Decimal("3.00"))
     html, text = _render(db_session, snap, "marginnocycle")

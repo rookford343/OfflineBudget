@@ -30,7 +30,7 @@ def _heights(html):
 def test_hero_leads_with_safety_margin(db_session):
     snap = _blank_snapshot(safety_margin=D("1850.00"), left_to_spend_weekly=D("1400.00"))
     html, _ = _render(db_session, snap, "herolead")
-    assert html.index("Safety Margin") < html.index("Spendable this week") < html.index("Checking Accounts")
+    assert html.index("data-ob='margin-figure'") < html.index("Spendable this week") < html.index("Checking Accounts")
 
 
 def _figure_style(html, name="margin-figure"):
@@ -131,7 +131,7 @@ def test_no_information_lost(db_session):
         weekly_lows=[_low(0, "2500.00"), _low(1, "-5200.00", "danger")],
     )
     since = {
-        "spendable_week": "SINCE-SPENDABLE", "safety_margin_week": "SINCE-MARGIN",
+        "spendable_week": "SINCE-SPENDABLE", "safety_margin": "SINCE-MARGIN",
         "next_month_minimum": "SINCE-NEXT", "lookahead_minimum": "SINCE-QUARTER",
         "checking_balance": "SINCE-CHECKING",
     }
@@ -207,7 +207,7 @@ def test_every_inline_text_colour_is_dark_mode_safe(db_session):
         pending_cards_count=1, pending_cards_total=D("10.00"))
     digest = sg.generate_weekly_digest(db_session, user, db_session.query(models.Account).first().id)
     with patch("backend.services.summary_generator.compute_budget_snapshot", return_value=snap):
-        html, _ = sg.generate_daily_summary(db_session, user, weekly_digest=digest, since_lines={"safety_margin_week": "x"})
+        html, _ = sg.generate_daily_summary(db_session, user, weekly_digest=digest, since_lines={"safety_margin": "x"})
     used = set(re.findall(r"(?<![-\w])color:(#[0-9a-fA-F]{6})", html.split("</style>", 1)[1]))
     assert used, "expected inline colours"
     assert used <= _DARK_SAFE, f"inline colours with no dark-mode treatment: {sorted(used - _DARK_SAFE)}"
@@ -286,8 +286,8 @@ def test_hero_two_cells_stack_on_narrow(db_session):
     hero = html[html.index("ob-hero"):html.index("Nothing needs you today.")]
     cells = re.findall(r"<td class='ob-col[^>]*>", hero)
     assert len(cells) == 2 and all("width='50%'" in c for c in cells)
-    assert hero.index("Safety Margin") < hero.index("Spendable this week")
-    assert hero.index("Safety Margin") < hero.index("class='ob-col ob-line")
+    assert hero.index("data-ob='margin-figure'") < hero.index("Spendable this week")
+    assert hero.index("data-ob='margin-figure'") < hero.index("class='ob-col ob-line")
     assert "@media (max-width: 599px)" in html
     assert ".ob-col {" in html and "display: block !important" in html
 

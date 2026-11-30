@@ -153,6 +153,14 @@ describe("SnapshotHero", () => {
     expect(html.match(/<p data-testid="sm-figure"[^>]*>[^<]*/)![0]).toContain("$1,987.65");
   });
 
+  test("hero says 1 day, not 1 days", () => {
+    const s = baseSnapshot();
+    s.safety_cycle_days = 1;
+    const html = render(s, false);
+    expect(html).toContain("closes Dec 28 · 1 day · ");
+    expect(html).not.toContain("1 days");
+  });
+
   test("hero with no cycle shows only the per-day line", () => {
     const s = baseSnapshot();
     s.safety_cycle_card = null;

@@ -78,7 +78,7 @@ export function SnapshotHero({
               explanations={[snapshot.explain?.safety_margin, snapshot.explain?.safety_margin_per_day]}
               helpText={MARGIN_HELP}
             />
-            <WhatChanged metric={{ key: "safety_margin", title: "Safety Margin (month)" }} />
+            <WhatChanged metric={{ key: "safety_margin", title: "Safety Margin" }} />
           </p>
           <p
             data-testid="sm-figure"
@@ -88,7 +88,7 @@ export function SnapshotHero({
           </p>
           <p className="text-[13px] text-muted mt-1">
             {hasCycle &&
-              `Until ${snapshot.safety_cycle_card} closes ${cycleDate(snapshot.safety_cycle_close_date)} · ${snapshot.safety_cycle_days} days · `}
+              `Until ${snapshot.safety_cycle_card} closes ${cycleDate(snapshot.safety_cycle_close_date)} · ${snapshot.safety_cycle_days} ${Number(snapshot.safety_cycle_days) === 1 ? "day" : "days"} · `}
             {signed(smPerDay)}/day
           </p>
           {pendingCount > 0 && (
