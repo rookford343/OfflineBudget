@@ -90,14 +90,18 @@ def window_planned_expenses(
 
 def card_one_offs_by_payoff(
     planned: list[models.PlannedExpense], account_id: int, cards_by_id: dict[int, models.CreditCard],
+    account_type: models.AccountType,
 ) -> dict[date, list[tuple[models.PlannedExpense, models.CreditCard]]]:
     """Card-linked one-offs keyed by the card's payoff date for them. A charge
     doesn't touch checking until the card gets paid off, so these land on the
     card's next statement due date, not their own. Only this account's (or
-    unlinked) one-offs."""
+    unlinked) one-offs, and an unlinked one only reaches a checking walk:
+    card bills are paid from checking, never savings or money market."""
     out: dict[date, list[tuple[models.PlannedExpense, models.CreditCard]]] = {}
     for pe in planned:
         if pe.account_id is not None and pe.account_id != account_id:
+            continue
+        if pe.account_id is None and account_type != models.AccountType.checking:
             continue
         card = cards_by_id.get(pe.card_id) if pe.card_id else None
         if card:
@@ -171,7 +175,7 @@ def card_payment_plan(
     pending_debits = pending_card_debits_by_card(db, account, cards, today)
     if planned is None:
         planned = window_planned_expenses(db, user_id, start, end, proposal)
-    one_offs_by_payoff = card_one_offs_by_payoff(planned, account_id, cards_by_id)
+    one_offs_by_payoff = card_one_offs_by_payoff(planned, account_id, cards_by_id, account.type)
 
     # Recurring items on this account: the card-linked expenses are what a
     # lightly-used card is expected to be charged (they drive its spend

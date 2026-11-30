@@ -5,7 +5,7 @@ means (not refactors that keep every figure identical), and add a matching
 `- vN:` line to the "Calculation changelog" in docs/architecture.md.
 """
 
-CALC_VERSION: int = 15
+CALC_VERSION: int = 16
 
 # Copied from the "Calculation changelog" in docs/architecture.md (a test keeps
 # them equal); change history quotes it when a figure moved because the rules did.
@@ -25,4 +25,5 @@ CALC_CHANGELOG: dict[int, str] = {
     13: "a card payment credited but not yet in checking stays in the forecast until the debit lands",
     14: "a monthly bill already paid earlier this month is no longer projected again later in the month; a weekend-1st bill shifted into the prior month still projects, or paid up to 3 days early",
     15: "the Dashboard's lowest points now include a statement payment that is already locked in, matching the Forecast tab; Safety Margin still leaves it out",
+    16: "a one-off charged to a card no longer lowers the savings forecast; card bills are paid from checking only",
 }

@@ -991,7 +991,7 @@ def build_forecast(
     # charge doesn't touch checking until the card gets paid off. Routed
     # instead to the checking hit on the card's NEXT statement due date,
     # alongside the recurring CC payoff/estimate injections below.
-    card_planned_by_date = card_one_offs_by_payoff(planned, account_id, active_cards_by_id)
+    card_planned_by_date = card_one_offs_by_payoff(planned, account_id, active_cards_by_id, account.type)
     for pe in planned:
         # The funding leg is evaluated before the account filter below, because
         # it concerns a DIFFERENT account than the purchase: forecasting the

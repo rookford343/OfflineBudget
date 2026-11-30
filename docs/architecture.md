@@ -395,3 +395,4 @@ Hand-bumped alongside `CALC_VERSION`. One line per version, newest last.
 - v13: a card payment credited but not yet in checking stays in the forecast until the debit lands
 - v14: a monthly bill already paid earlier this month is no longer projected again later in the month; a weekend-1st bill shifted into the prior month still projects, or paid up to 3 days early
 - v15: the Dashboard's lowest points now include a statement payment that is already locked in, matching the Forecast tab; Safety Margin still leaves it out
+- v16: a one-off charged to a card no longer lowers the savings forecast; card bills are paid from checking only
