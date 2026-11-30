@@ -133,10 +133,10 @@ class LookaheadWindow(NamedTuple):
     # floor_mask over the same days, kept even when `mask` is all-True (the
     # display walk): False inside a locked statement-payment dip. Only used to
     # name the cause of a displayed low.
-    locked_mask: list[bool] = []
+    locked_mask: tuple[bool, ...] = ()
     # Per day: the card whose locked payoff started the dip that day sits in,
     # None outside a dip (or when no card name is recoverable).
-    dip_cards: list[str | None] = []
+    dip_cards: tuple[str | None, ...] = ()
 
 
 def _dip_cards(days: list, active_cards: list) -> list[str | None]:
@@ -145,8 +145,13 @@ def _dip_cards(days: list, active_cards: list) -> list[str | None]:
     def _payoff_card(day) -> str | None:
         for t in day.transactions:
             if t.is_cc_locked:
-                name = (t.name or "")
-                return name.split(":", 1)[1].strip() if ":" in name else name.strip() or None
+                name = (t.name or "").strip()
+                if name.startswith("CC Payment:"):
+                    return name.split(":", 1)[1].strip() or None
+                for card in active_cards:
+                    if card_matches_description(card, name):
+                        return card.name
+                return name or None
         for t in day.transactions:
             if t.is_actual and t.amount < 0:
                 for card in active_cards:
@@ -256,7 +261,15 @@ def _lookahead_window(
     include_unbilled_card_bills: bool = False,
 ) -> LookaheadWindow:
     """The lowest projected checking balance over the NEXT `months` months and
-    the day it lands, EXCLUDING the dip caused by the LOCKED-IN card payoff.
+    the day it lands. The Safety walk EXCLUDES the dip caused by the LOCKED-IN
+    card payoff; the display walk reports the true low, dip included.
+
+    Since 2026-11-29 ("Show true low, label it") the display walk
+    (`include_unbilled_card_bills=True`) no longer masks the locked dip, so the
+    displayed lows match the Forecast tab. `locked_mask`/`dip_cards` on its
+    window only drive the "after the {card} statement payment" cause note.
+    Only the Safety walk still masks; everything below about the floor rule
+    (2026-08-14) describes that walk.
 
     `include_unbilled_card_bills` picks the walk. False (the default) is
     Safety Margin's walk: this month's not-yet-charged card subscriptions
@@ -333,7 +346,7 @@ def _lookahead_window(
         overrides=overrides, proposal=proposal,
     )
     if not days:
-        return LookaheadWindow(Decimal("0"), None, [], [], [], [])
+        return LookaheadWindow(Decimal("0"), None, [], [], (), ())
 
     # A payoff dip is only recognizable via `is_cc_locked` while it's still a
     # PROJECTED line. Once it becomes a real actual transaction -- recorded
@@ -358,7 +371,8 @@ def _lookahead_window(
     mask = [True] * len(days) if include_unbilled_card_bills else locked_mask
     minimum, minimum_date = _floor_minimum(days, mask, as_of)
     return LookaheadWindow(
-        minimum, minimum_date, days, mask, locked_mask, _dip_cards(days, active_cards),
+        minimum, minimum_date, days, mask, tuple(locked_mask),
+        tuple(_dip_cards(days, active_cards)),
     )
 
 

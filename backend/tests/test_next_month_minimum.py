@@ -139,8 +139,9 @@ def test_next_month_minimum_includes_the_locked_card_payoff_dip(db_session, monk
 
     assert snap.next_month_minimum_date == date(2026, 11, 5)
     assert snap.next_month_minimum_note == "after the Chase statement payment"
-    # The recovery balance after the 11/20 paycheck is no longer the reported low.
-    assert snap.next_month_minimum < Decimal("7000.00")
+    # 10,000.00 checking minus the 9,000.00 locked payoff; the 6,000.00
+    # paycheck on 11/20 lifts it to 7,000.00, which is no longer the low.
+    assert snap.next_month_minimum == Decimal("1000.00")
 
 
 def test_lookahead_minimum_direct_callers_still_get_a_plain_2_tuple(db_session):

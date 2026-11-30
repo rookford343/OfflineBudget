@@ -139,3 +139,16 @@ def test_no_locked_payoff_no_note(db_session, monkeypatch):
     assert snap.lookahead_minimum_note is None
     assert snap.next_month_minimum_note is None
     assert all(w.note is None for w in snap.weekly_lows)
+
+
+def test_dip_card_falls_back_to_the_matched_card_without_the_prefix():
+    """A locked line not named "CC Payment: {card}" names the card that
+    card_matches_description finds, not the raw transaction text."""
+    from types import SimpleNamespace as NS
+    tx = NS(name="Sapphire autopay", is_cc_locked=True, is_actual=False,
+            amount=Decimal("-100.00"), type="expense")
+    day = NS(transactions=[tx])
+    card = NS(name="Sapphire", last_four=None)
+    assert budget_snapshot._dip_cards([day], [card]) == ["Sapphire"]
+    # No match at all: the raw name is the last resort.
+    assert budget_snapshot._dip_cards([day], []) == ["Sapphire autopay"]

@@ -105,7 +105,7 @@ def test_risk_minimum_matches_snapshot_floor(db_session, monkeypatch):
 
 
 
-def test_start_inside_a_locked_dip_matches_the_dashboard_floor(db_session, monkeypatch):
+def test_start_inside_a_locked_dip_matches_the_safety_floor(db_session, monkeypatch):
     # Today (3/27) sits inside the dip that began with the 3/25 payoff and ends
     # at the 4/1 payday: /risk must mask it just as the Dashboard does.
     today = date(2026, 3, 27)
