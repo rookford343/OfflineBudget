@@ -215,8 +215,8 @@ def test_email_shows_the_safety_margin_per_day_line(db_session):
     per-day line, in both the HTML and text bodies. Negative values use the
     email's real-minus-sign "-$" formatter."""
     snap = _blank_snapshot(
-        safety_margin_weekly=Decimal("-55.00"),
-        safety_margin_today=Decimal("-7.86"),
+        safety_margin=Decimal("-55.00"),
+        safety_margin_per_day=Decimal("-7.86"),
     )
     html, text = _render(db_session, snap, "margintoday")
     assert "−$7.86/day" in html
@@ -226,13 +226,36 @@ def test_email_shows_the_safety_margin_per_day_line(db_session):
 
 def test_email_safety_margin_per_day_line_positive_has_no_sign(db_session):
     snap = _blank_snapshot(
-        safety_margin_weekly=Decimal("210.00"),
-        safety_margin_today=Decimal("30.00"),
+        safety_margin=Decimal("210.00"),
+        safety_margin_per_day=Decimal("30.00"),
     )
     html, text = _render(db_session, snap, "marginpositive")
     assert "$30.00/day" in html
     assert "$30.00/day" in text
     assert "−$30.00/day" not in html and "−$30.00/day" not in text
+
+
+def test_email_safety_margin_shows_the_card_cycle(db_session):
+    snap = _blank_snapshot(
+        safety_margin=Decimal("1234.56"),
+        safety_margin_weekly=Decimal("-9.99"),
+        safety_margin_per_day=Decimal("42.57"),
+        safety_cycle_card="Chase Sapphire",
+        safety_cycle_close_date=date(2026, 12, 8),
+        safety_cycle_days=29,
+    )
+    html, text = _render(db_session, snap, "margincycle")
+    assert "Until Chase Sapphire closes Dec 8 &middot; 29 days &middot; $42.57/day" in html
+    assert "Safety margin: $1,234.56 (until Chase Sapphire closes Dec 8, $42.57/day)" in text
+    assert ">$1,234.56</p>" in html and "this week" not in text.split("Safety margin")[1].split("\n")[0]
+    assert "-$9.99" not in html and "$9.99" not in html
+
+
+def test_email_safety_margin_without_cycle_is_per_day_only(db_session):
+    snap = _blank_snapshot(safety_margin=Decimal("100.00"), safety_margin_per_day=Decimal("3.00"))
+    html, text = _render(db_session, snap, "marginnocycle")
+    assert "Until " not in html.split("Safety Margin")[1].split("Spendable")[0]
+    assert "Safety margin: $100.00 ($3.00/day)" in text
 
 
 # ── 4. Layout: two-cell table row with percentage widths ───────────────────
@@ -243,7 +266,7 @@ def test_hero_is_two_cell_row_and_wraps_long_figures(db_session):
     figure must still wrap so a client that strips <style> cannot overflow."""
     snap = _blank_snapshot(
         left_to_spend_weekly=Decimal("-250.00"),
-        safety_margin_weekly=Decimal("100.00"),
+        safety_margin=Decimal("100.00"),
     )
     html, _text = _render(db_session, snap, "layout")
 

@@ -572,7 +572,7 @@ def generate_daily_summary(
         # Owner ruling 2026-11-26: figures carry semantic colour. Safety
         # Margin is green at $0 or above, red below; Spendable green while
         # on pace (>= $0), amber when over. Never amber on the Safety Margin.
-        margin_color, margin_cls = ("#dc2626", "ob-neg") if snap.safety_margin_weekly < 0 else ("#059669", "ob-pos")
+        margin_color, margin_cls = ("#dc2626", "ob-neg") if snap.safety_margin < 0 else ("#059669", "ob-pos")
         spend_color, spend_cls = ("#b45309", "ob-amber") if snap.left_to_spend_weekly < 0 else ("#059669", "ob-pos")
 
         # Only Safety Margin signals savings moves now. Left to Spend answers
@@ -580,7 +580,21 @@ def generate_daily_summary(
         # two numbers say overlapping things.
         pull_line = f"Pull {fmt(snap.savings_pull_needed)} from savings" if snap.savings_pull_needed > 0 else ""
         spendable_today_sign = "−" if snap.spendable_today < 0 else ""
-        margin_today_sign = "−" if snap.safety_margin_today < 0 else ""
+        margin_day_sign = "−" if snap.safety_margin_per_day < 0 else ""
+        margin_day_amt = f"{margin_day_sign}{fmt(abs(snap.safety_margin_per_day))}"
+        # Same wording as the dashboard hero. No cycle -> just the per-day figure.
+        if snap.safety_cycle_card and snap.safety_cycle_close_date and snap.safety_cycle_days:
+            cycle_close = snap.safety_cycle_close_date.strftime("%b %-d")
+            margin_line = (
+                f"Until {html_lib.escape(snap.safety_cycle_card)} closes {cycle_close}"
+                f" &middot; {snap.safety_cycle_days} days &middot; {margin_day_amt}/day"
+            )
+            margin_text_cycle = (
+                f"until {snap.safety_cycle_card} closes {cycle_close}, {margin_day_amt}/day"
+            )
+        else:
+            margin_line = f"{margin_day_amt}/day"
+            margin_text_cycle = f"{margin_day_amt}/day"
         # The "lowest balance" lines (the sanity check behind the weekly
         # numbers -- whether a big purchase is safe) plus the move-to-checking
         # line when next month's low dips below $0. Shared with the text body
@@ -651,9 +665,9 @@ def generate_daily_summary(
   <p class='ob-ink' style='margin:0 0 8px;color:#0f172a;font-size:14px;font-weight:600'>Household Snapshot</p>
   <table role='presentation' width='100%' cellspacing='0' cellpadding='0' style='width:100%;border-collapse:collapse'><tr>
   <td class='ob-col' width='50%' valign='top' style='width:50%;vertical-align:top;padding:0 10px 0 0'>
-  <p class='ob-muted' style='margin:0;color:#64748b;font-size:13px'>Safety Margin (this week)</p>
-  <p class='{margin_cls}' data-ob='margin-figure' style='margin:2px 0;color:{margin_color};font-size:32px;font-weight:700;line-height:1.1;{_WRAP}'>{fmt(snap.safety_margin_weekly)}</p>
-  <p class='ob-muted' style='margin:0;color:#64748b;font-size:13px;{_WRAP}'>{margin_today_sign}{fmt(abs(snap.safety_margin_today))}/day &middot; {fmt(snap.safety_margin)} this month</p>
+  <p class='ob-muted' style='margin:0;color:#64748b;font-size:13px'>Safety Margin</p>
+  <p class='{margin_cls}' data-ob='margin-figure' style='margin:2px 0;color:{margin_color};font-size:32px;font-weight:700;line-height:1.1;{_WRAP}'>{fmt(snap.safety_margin)}</p>
+  <p class='ob-muted' style='margin:0;color:#64748b;font-size:13px;{_WRAP}'>{margin_line}</p>
   {_since_html(since.get(SINCE_MARGIN), "2px 0 0")}
   {pending_html}
   {pull_pill}
@@ -800,8 +814,8 @@ def generate_daily_summary(
         )
         household_text = (
             "HOUSEHOLD SNAPSHOT\n"
-            + f"  Safety margin (this week): {fmt(snap.safety_margin_weekly)}"
-            + f" ({margin_today_sign}{fmt(abs(snap.safety_margin_today))}/day)"
+            + f"  Safety margin: {fmt(snap.safety_margin)}"
+            + f" ({margin_text_cycle})"
             + ("" if snap.savings_pull_needed <= 0 else
                f"  (pull {fmt(snap.savings_pull_needed)} from savings)")
             + "\n"

@@ -59,9 +59,9 @@ def test_since_line_under_a_moved_figure(db_session, monkeypatch):
     line = since["safety_margin_week"]
     assert line in ("+$400.00 since last email", "−$400.00 since last email")
     html, text = generate_daily_summary(db_session, user, since_lines=since)
-    assert html.index("Safety Margin (this week)") < html.index(line) < html.index("Lowest")
+    assert html.index("Safety Margin") < html.index(line) < html.index("Lowest")
     assert f"\n    {line}\n" in text
-    assert text.index("Safety margin (this week)") < text.index(line)
+    assert text.index("Safety margin:") < text.index(line)
 
 
 def test_the_documented_line_for_a_400_dollar_drop(db_session, monkeypatch):
@@ -155,15 +155,15 @@ def test_spendable_card_prints_its_line(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     html, text = generate_daily_summary(db_session, user, since_lines=_marked())
     # Restyle: Safety Margin leads the hero, Spendable follows it.
-    assert html.index("Safety Margin (this week)") < html.index("Spendable this week") < html.index("MARK-spendable_week")
-    assert text.index("Safety margin (this week)") < text.index("Spendable this week:") < text.index("    MARK-spendable_week\n")
+    assert html.index("Safety Margin") < html.index("Spendable this week") < html.index("MARK-spendable_week")
+    assert text.index("Safety margin:") < text.index("Spendable this week:") < text.index("    MARK-spendable_week\n")
 
 
 def test_safety_margin_card_prints_its_line(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     html, text = generate_daily_summary(db_session, user, since_lines=_marked())
-    assert html.index("Safety Margin (this week)") < html.index("MARK-safety_margin_week") < html.index("Lowest")
-    assert text.index("Safety margin (this week)") < text.index("    MARK-safety_margin_week\n") < text.index("Monthly:")
+    assert html.index("Safety Margin") < html.index("MARK-safety_margin_week") < html.index("Lowest")
+    assert text.index("Safety margin:") < text.index("    MARK-safety_margin_week\n") < text.index("Monthly:")
 
 
 def test_each_lowest_balance_row_prints_its_line(db_session, monkeypatch):
@@ -280,7 +280,7 @@ def test_section_follows_the_hero_with_label_delta_and_cause(db_session, monkeyp
     changes = _explained(db_session, user)
     html, text = generate_daily_summary(db_session, user, since_changes=changes)
     # Restyle: "what changed" now sits right after the hero / Needs attention.
-    assert html.index("Safety Margin (this week)") < html.index(CHANGES_TITLE) < html.index("Checking Accounts")
+    assert html.index("Safety Margin") < html.index(CHANGES_TITLE) < html.index("Checking Accounts")
     block = html[html.index(CHANGES_TITLE):html.index("Checking Accounts")]
     assert "Safety Margin (this week)" in block and "−$400.00" in block
     assert "new pending Test Visa charges" in block

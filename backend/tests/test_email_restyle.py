@@ -28,7 +28,7 @@ def _heights(html):
 
 
 def test_hero_leads_with_safety_margin(db_session):
-    snap = _blank_snapshot(safety_margin_weekly=D("1850.00"), left_to_spend_weekly=D("1400.00"))
+    snap = _blank_snapshot(safety_margin=D("1850.00"), left_to_spend_weekly=D("1400.00"))
     html, _ = _render(db_session, snap, "herolead")
     assert html.index("Safety Margin") < html.index("Spendable this week") < html.index("Checking Accounts")
 
@@ -42,11 +42,11 @@ def _figure_style(html, name="margin-figure"):
 def test_margin_tone(db_session):
     """Owner ruling 2026-11-26: green at $0 or above (incl. exactly 0), red
     below $0, never amber."""
-    zero, _ = _render(db_session, _blank_snapshot(safety_margin_weekly=D("0.00")), "tone0")
+    zero, _ = _render(db_session, _blank_snapshot(safety_margin=D("0.00")), "tone0")
     assert "color:#059669" in _figure_style(zero)
-    neg, _ = _render(db_session, _blank_snapshot(safety_margin_weekly=D("-0.01")), "toneneg")
+    neg, _ = _render(db_session, _blank_snapshot(safety_margin=D("-0.01")), "toneneg")
     assert "color:#dc2626" in _figure_style(neg)
-    pos, _ = _render(db_session, _blank_snapshot(safety_margin_weekly=D("500.00")), "tonepos")
+    pos, _ = _render(db_session, _blank_snapshot(safety_margin=D("500.00")), "tonepos")
     assert "color:#059669" in _figure_style(pos)
     for page in (zero, neg, pos):
         style = _figure_style(page)
@@ -124,7 +124,7 @@ def test_no_information_lost(db_session):
     from backend.tests.test_summary_generator_next_month_low import _user_and_checking
     snap = _blank_snapshot(
         left_to_spend_weekly=D("-250.00"), left_to_spend=D("-900.00"),
-        safety_margin_weekly=D("-80.00"), safety_margin=D("-120.00"), safety_margin_today=D("-11.43"),
+        safety_margin=D("-120.00"), safety_margin_per_day=D("-11.43"),
         savings_pull_needed=D("1000.00"), pending_cards_count=2, pending_cards_total=D("412.50"),
         lookahead_minimum=D("-5200.00"), lookahead_minimum_date=date(2027, 1, 25), lookahead_status="danger",
         next_month_minimum=D("-1500.00"), next_month_minimum_date=date(2026, 12, 9), next_month_label="December",
@@ -146,7 +146,7 @@ def test_no_information_lost(db_session):
     assert "Bank data updated today 7:15 AM" in html
     for title in ("Checking", "Upcoming", "Credit Cards", "Spending this month"):
         assert title in html
-    assert "−$250.00" in html and "−$80.00" in html and "−$11.43/day" in html
+    assert "−$250.00" in html and "−$120.00" in html and "−$11.43/day" in html
     assert "Lowest next month (December)" in html and "Lowest in the next 3 months" in html
     assert "below $0" in html
 
@@ -281,13 +281,13 @@ def test_hero_red_lines_have_a_dark_red_override(db_session):
 
 
 def test_hero_two_cells_stack_on_narrow(db_session):
-    snap = _blank_snapshot(safety_margin_weekly=D("100.00"), left_to_spend_weekly=D("50.00"))
+    snap = _blank_snapshot(safety_margin=D("100.00"), left_to_spend_weekly=D("50.00"))
     html, _ = _render(db_session, snap, "herocols")
     hero = html[html.index("ob-hero"):html.index("Nothing needs you today.")]
     cells = re.findall(r"<td class='ob-col[^>]*>", hero)
     assert len(cells) == 2 and all("width='50%'" in c for c in cells)
-    assert hero.index("Safety Margin (this week)") < hero.index("Spendable this week")
-    assert hero.index("Safety Margin (this week)") < hero.index("class='ob-col ob-line")
+    assert hero.index("Safety Margin") < hero.index("Spendable this week")
+    assert hero.index("Safety Margin") < hero.index("class='ob-col ob-line")
     assert "@media (max-width: 599px)" in html
     assert ".ob-col {" in html and "display: block !important" in html
 

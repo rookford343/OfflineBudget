@@ -14,6 +14,13 @@ export const MARGIN_HELP = "The lowest your checking account is projected to go 
 const shortDate = (iso: string) =>
   new Date(iso + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// Built from the ISO parts so no timezone can shift the day ("2026-12-28" -> "Dec 28").
+const cycleDate = (iso: string) => {
+  const [, mo, d] = iso.slice(0, 10).split("-").map(Number);
+  return `${MONTHS[mo - 1]} ${d}`;
+};
+
 export function SnapshotHero({
   snapshot,
   primaryCheckingId,
@@ -29,9 +36,10 @@ export function SnapshotHero({
   // Sign goes inside the mask so a hidden figure never reveals its sign.
   const signed = (n: number) => maskIfHidden(hidden, (n < 0 ? "−" : "") + fmt(Math.abs(n)));
   const pendingCount = Number(snapshot.pending_cards_count ?? 0);
-  const smWeekly = parseFloat(snapshot.safety_margin_weekly);
-  const smToday = parseFloat(snapshot.safety_margin_today);
-  const smTone = safetyMarginTone(smWeekly);
+  const sm = parseFloat(snapshot.safety_margin);
+  const smPerDay = parseFloat(snapshot.safety_margin_per_day);
+  const smTone = safetyMarginTone(sm);
+  const hasCycle = !!(snapshot.safety_cycle_card && snapshot.safety_cycle_close_date && snapshot.safety_cycle_days);
   const spWeekly = parseFloat(snapshot.left_to_spend_weekly);
   const spTone = spendableTone(spWeekly);
   const spendToday = parseFloat(snapshot.spendable_today);
@@ -64,10 +72,10 @@ export function SnapshotHero({
       <div className={isWide ? "grid grid-cols-[auto_auto] justify-start gap-x-16" : "grid grid-cols-1 gap-4"}>
         <div>
           <p className="text-[13px] text-muted mb-1 flex items-center gap-1">
-            Safety Margin (this week)
+            Safety Margin
             <HowCalculated
               title="Safety Margin"
-              explanations={[snapshot.explain?.safety_margin, snapshot.explain?.safety_margin_week, snapshot.explain?.safety_margin_today]}
+              explanations={[snapshot.explain?.safety_margin, snapshot.explain?.safety_margin_per_day]}
               helpText={MARGIN_HELP}
             />
             <WhatChanged metric={{ key: "safety_margin", title: "Safety Margin (month)" }} />
@@ -76,12 +84,13 @@ export function SnapshotHero({
             data-testid="sm-figure"
             className={`text-4xl md:text-[40px] font-bold tabular-nums ${smTone === "danger" ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}
           >
-            {m(smWeekly)}
+            {m(sm)}
           </p>
           <p className="text-[13px] text-muted mt-1">
-            {signed(smToday)}/day
+            {hasCycle &&
+              `Until ${snapshot.safety_cycle_card} closes ${cycleDate(snapshot.safety_cycle_close_date)} · ${snapshot.safety_cycle_days} days · `}
+            {signed(smPerDay)}/day
           </p>
-          <p className="text-[13px] text-muted">{m(parseFloat(snapshot.safety_margin))} this month</p>
           {pendingCount > 0 && (
             <p className="text-[13px] text-muted">
               Includes pending charges on {pendingCount} card{pendingCount === 1 ? "" : "s"} ({m(parseFloat(snapshot.pending_cards_total))})

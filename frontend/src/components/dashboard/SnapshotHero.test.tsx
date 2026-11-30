@@ -13,6 +13,10 @@ const baseSnapshot = (): any => ({
   safety_margin: "1987.65",
   safety_margin_weekly: "-250.55",
   safety_margin_today: "-35.77",
+  safety_margin_per_day: "-68.54",
+  safety_cycle_card: "Chase Sapphire",
+  safety_cycle_close_date: "2026-12-28",
+  safety_cycle_days: 29,
   savings_pull_needed: "250.55",
   safety_cushion: "777.00",
   lookahead_minimum: "-250.55",
@@ -57,9 +61,10 @@ describe("SnapshotHero", () => {
     const content = html.replace(/ class="[^"]*"/g, "").replace(/below \$0/g, "").replace(/ style="[^"]*"/g, "").replace(/<svg[\s\S]*?<\/svg>/g, "");
     expect(html).toContain(BALANCE_MASK);
     expect(content).not.toContain("$");
-    for (const leak of ["412", "98.76", "14.21", "1987", "1,987", "250", "35.77", "777", "333", "1050", "1,050", "640"]) {
+    for (const leak of ["412", "98.76", "14.21", "1987", "1,987", "250", "35.77", "68.54", "777", "333", "1050", "1,050", "640"]) {
       expect(content).not.toContain(leak);
     }
+    expect(content).toContain("Until Chase Sapphire closes Dec 28 · 29 days · ");
     expect(content).toContain('aria-label="Week of Dec 1: low •••••• on Dec 3"');
     expect(content).toContain("Week of Dec 15: no forecast low");
   });
@@ -81,7 +86,7 @@ describe("SnapshotHero", () => {
   test("positive Safety Margin is green, never amber or red", () => {
     for (const v of ["250.00", "0.00"]) {
       const s = baseSnapshot();
-      s.safety_margin_weekly = v;
+      s.safety_margin = v;
       s.savings_pull_needed = "0";
       const fig = render(s, false).match(/<p data-testid="sm-figure"[^>]*>/)![0];
       expect(fig).toContain("text-emerald-600");
@@ -93,7 +98,7 @@ describe("SnapshotHero", () => {
 
   test("negative Safety Margin is red, never amber or green", () => {
     const s = baseSnapshot();
-    s.safety_margin_weekly = "-0.01";
+    s.safety_margin = "-0.01";
     const fig = render(s, false).match(/<p data-testid="sm-figure"[^>]*>/)![0];
     expect(fig).toContain("text-red-600");
     expect(fig).not.toContain("warn");
@@ -135,7 +140,34 @@ describe("SnapshotHero", () => {
     const hiddenHtml = render(baseSnapshot(), true);
     expect(hiddenHtml).not.toContain("−" + BALANCE_MASK);
     expect(hiddenHtml).toContain(BALANCE_MASK + "/day");
-    expect(render(baseSnapshot(), false)).toContain("−$35.77/day");
+    expect(render(baseSnapshot(), false)).toContain("−$68.54/day");
+  });
+
+  test("hero shows the full Safety Margin with the card cycle line", () => {
+    const html = render(baseSnapshot(), false);
+    expect(html).toContain("Safety Margin");
+    expect(html).not.toContain("(this week)Spendable");
+    expect(html).not.toContain("Safety Margin (this week)");
+    expect(html).toContain("Until Chase Sapphire closes Dec 28 · 29 days · ");
+    expect(html).toContain("−$68.54/day");
+    expect(html.match(/<p data-testid="sm-figure"[^>]*>[^<]*/)![0]).toContain("$1,987.65");
+  });
+
+  test("hero with no cycle shows only the per-day line", () => {
+    const s = baseSnapshot();
+    s.safety_cycle_card = null;
+    s.safety_cycle_close_date = null;
+    s.safety_cycle_days = null;
+    const html = render(s, false);
+    expect(html).not.toContain("Until ");
+    expect(html).toContain("−$68.54/day");
+  });
+
+  test("hidden balances keep the card name, date and day count", () => {
+    const html = render(baseSnapshot(), true);
+    expect(html).toContain("Until Chase Sapphire closes Dec 28 · 29 days · ");
+    expect(html).toContain(BALANCE_MASK + "/day");
+    expect(html).not.toContain("68.54");
   });
 
   test("amber lows use warn-figure; desktop margin figure is 40px", () => {

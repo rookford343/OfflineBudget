@@ -228,7 +228,7 @@ def test_daily_summary_renders_household_snapshot_and_weekly_digest_sections(db_
     html, text = generate_daily_summary(db_session, user, weekly_digest=digest)
 
     assert "Household Snapshot" in html
-    assert "Safety Margin (this week)" in html
+    assert "Safety Margin" in html and "Safety Margin (this week)" not in html
     assert "Credit Cards" in html
     assert "Weekly Digest" in html
     assert "Groceries" in html
