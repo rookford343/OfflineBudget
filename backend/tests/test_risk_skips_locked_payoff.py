@@ -110,7 +110,7 @@ def test_start_inside_a_locked_dip_matches_the_dashboard_floor(db_session, monke
     # at the 4/1 payday: /risk must mask it just as the Dashboard does.
     today = date(2026, 3, 27)
     user, acct = _scenario(db_session, monkeypatch, balance="2000.00", with_card=True, today=today)
-    window = budget_snapshot._lookahead_window(db_session, user.id, acct.id, today, 1, include_unbilled_card_bills=True)
+    window = budget_snapshot._lookahead_window(db_session, user.id, acct.id, today, 1, include_unbilled_card_bills=False)
     user.safety_cushion = window.minimum + Decimal("0.01")
     db_session.commit()
     risk = forecast_router.get_forecast_risk(account_id=acct.id, days=20, db=db_session, user=user)

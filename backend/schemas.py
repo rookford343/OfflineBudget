@@ -2202,6 +2202,9 @@ class WeeklyLow(BaseModel):
     amount: Optional[Decimal] = None
     date: Optional[date_type] = None
     status: Literal["ok", "warning", "danger"] = "ok"
+    # "after the {card} statement payment" when the low sits in a locked
+    # statement-payment dip; never carries an amount.
+    note: Optional[str] = None
 
 
 class BudgetSnapshot(BaseModel):
@@ -2253,6 +2256,7 @@ class BudgetSnapshot(BaseModel):
     # by side).
     lookahead_minimum: Decimal = Decimal("0")
     lookahead_minimum_date: Optional[date] = None
+    lookahead_minimum_note: Optional[str] = None
     # Per-week lows over the same display window as lookahead_minimum, so the
     # lowest bar equals that figure. Drives the Dashboard chart.
     weekly_lows: list[WeeklyLow] = []
@@ -2270,6 +2274,7 @@ class BudgetSnapshot(BaseModel):
     # BudgetSnapshot without these keep working unchanged.
     next_month_minimum: Decimal = Decimal("0")
     next_month_minimum_date: Optional[date] = None
+    next_month_minimum_note: Optional[str] = None
     next_month_label: Optional[str] = None
     # Rounded UP to the next whole $1,000 -- how the daily email's "Move $Y
     # into checking by <date>" line is sized (see

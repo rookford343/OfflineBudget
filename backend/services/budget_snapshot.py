@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend import models
 from backend.schemas import BudgetSnapshot, CardSnapshot, WeeklyLow, WeeklyDigestCategory, MerchantSpendingEntry, ExplainChild
 from backend.services.explain import ExplainBuilder
+from backend.services.card_matching import card_matches_description
 from backend.services.forecast_walk import floor_mask, standard_walk
 from backend.services.cushion import DEFAULT_CUSHION, cushion_for, cushion_status
 from backend.services.forecast_engine import (
@@ -129,6 +130,58 @@ class LookaheadWindow(NamedTuple):
     minimum_date: date | None
     days: list
     mask: list[bool]
+    # floor_mask over the same days, kept even when `mask` is all-True (the
+    # display walk): False inside a locked statement-payment dip. Only used to
+    # name the cause of a displayed low.
+    locked_mask: list[bool] = []
+    # Per day: the card whose locked payoff started the dip that day sits in,
+    # None outside a dip (or when no card name is recoverable).
+    dip_cards: list[str | None] = []
+
+
+def _dip_cards(days: list, active_cards: list) -> list[str | None]:
+    """Per forecast day: the name of the card whose payoff started the locked
+    dip the day sits in (the same dip rule as floor_mask), else None."""
+    def _payoff_card(day) -> str | None:
+        for t in day.transactions:
+            if t.is_cc_locked:
+                name = (t.name or "")
+                return name.split(":", 1)[1].strip() if ":" in name else name.strip() or None
+        for t in day.transactions:
+            if t.is_actual and t.amount < 0:
+                for card in active_cards:
+                    if card_matches_description(card, t.name):
+                        return card.name
+        return None
+
+    out: list[str | None] = []
+    current: str | None = None
+    in_dip = False
+    for day in days:
+        is_payoff = any(t.is_cc_locked for t in day.transactions) or any(
+            t.is_actual and t.amount < 0
+            and any(card_matches_description(c, t.name) for c in active_cards)
+            for t in day.transactions
+        )
+        if is_payoff and not in_dip:
+            current = _payoff_card(day)
+        if is_payoff:
+            in_dip = True
+        if any(t.type == "income" and t.amount > 0 for t in day.transactions):
+            in_dip = False
+        out.append(current if in_dip else None)
+    return out
+
+
+def _cause_note(window: "LookaheadWindow", day_date: date | None) -> str | None:
+    """`after the {card} statement payment` when `day_date` falls inside a
+    locked dip, else None. Never carries an amount."""
+    if day_date is None:
+        return None
+    for day, ok, card in zip(window.days, window.locked_mask, window.dip_cards):
+        if day.date == day_date and not ok and card:
+            return f"after the {card} statement payment"
+    return None
 
 
 def _months_ahead_end(as_of: date, months: int) -> date:
@@ -188,6 +241,7 @@ def _weekly_lows(window: LookaheadWindow, as_of: date, cushion: Decimal) -> list
             out.append(WeeklyLow(
                 start=start, end=end, amount=low.projected_balance, date=low.date,
                 status=cushion_status(low.projected_balance, cushion),
+                note=_cause_note(window, low.date),
             ))
         else:
             out.append(WeeklyLow(start=start, end=end))
@@ -279,7 +333,7 @@ def _lookahead_window(
         overrides=overrides, proposal=proposal,
     )
     if not days:
-        return LookaheadWindow(Decimal("0"), None, [], [])
+        return LookaheadWindow(Decimal("0"), None, [], [], [], [])
 
     # A payoff dip is only recognizable via `is_cc_locked` while it's still a
     # PROJECTED line. Once it becomes a real actual transaction -- recorded
@@ -297,9 +351,15 @@ def _lookahead_window(
         models.CreditCard.is_active == True,
     ).all()
 
-    mask = floor_mask(days, active_cards)
+    locked_mask = floor_mask(days, active_cards)
+    # The displayed lows (the display walk) show the true low, locked payoff
+    # dip included (owner, 2026-11-29: "Show true low, label it"). Only the
+    # Safety walk still bars the locked dip from being the floor.
+    mask = [True] * len(days) if include_unbilled_card_bills else locked_mask
     minimum, minimum_date = _floor_minimum(days, mask, as_of)
-    return LookaheadWindow(minimum, minimum_date, days, mask)
+    return LookaheadWindow(
+        minimum, minimum_date, days, mask, locked_mask, _dip_cards(days, active_cards),
+    )
 
 
 def _lookahead_minimum(
@@ -925,6 +985,7 @@ def compute_budget_snapshot(
         days_remaining_in_month=days_remaining,
         lookahead_minimum=display_min,
         lookahead_minimum_date=display_min_date,
+        lookahead_minimum_note=_cause_note(display_window, display_min_date),
         # Slices display_window (not Safety Margin's walk) so the lowest bar
         # equals lookahead_minimum.
         weekly_lows=_weekly_lows(display_window, as_of, safety_cushion),
@@ -932,6 +993,7 @@ def compute_budget_snapshot(
         safety_cushion=safety_cushion,
         next_month_minimum=next_month_min,
         next_month_minimum_date=next_month_min_date,
+        next_month_minimum_note=_cause_note(display_window, next_month_min_date),
         next_month_label=next_month_label,
         move_to_checking_needed=move_to_checking_needed,
         explain=explain,

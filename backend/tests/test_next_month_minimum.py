@@ -105,13 +105,10 @@ def test_next_month_minimum_crosses_december_into_january(db_session):
     assert snap.next_month_label == "January"
 
 
-def test_next_month_minimum_excludes_the_locked_card_payoff_dip(db_session, monkeypatch):
-    """Same floor_mask locked-payoff exclusion the 3-month figure already
-    gets must also apply to next month's figure: a statemented payoff dip
-    inside next month is real money leaving (it still shows in the balance
-    walk) but must not set the REPORTED next-month low -- the recovery
-    balance after the following paycheck does, exactly like
-    test_the_payoff_trough_is_not_the_safety_floor for the 3-month figure.
+def test_next_month_minimum_includes_the_locked_card_payoff_dip(db_session, monkeypatch):
+    """The DISPLAYED next-month low shows the locked statemented payoff dip
+    (owner, 2026-11-29: "Show true low, label it") and names the card. The
+    Safety walk still masks it (pinned in test_snapshot_true_low.py).
 
     Today is pinned to as_of: once the real date passes the 11/5 due date
     the statement reads as overdue/stale and the payoff stops being a
@@ -140,12 +137,10 @@ def test_next_month_minimum_excludes_the_locked_card_payoff_dip(db_session, monk
 
     snap = compute_budget_snapshot(db_session, user, account.id, as_of=date(2026, 10, 29))
 
-    assert snap.next_month_minimum_date is not None
-    assert not (date(2026, 11, 5) <= snap.next_month_minimum_date <= date(2026, 11, 19)), (
-        f"next month's reported low landed inside the masked payoff dip: {snap.next_month_minimum_date}"
-    )
-    assert snap.next_month_minimum == Decimal("7000.00")
-    assert snap.next_month_minimum_date == date(2026, 11, 20)
+    assert snap.next_month_minimum_date == date(2026, 11, 5)
+    assert snap.next_month_minimum_note == "after the Chase statement payment"
+    # The recovery balance after the 11/20 paycheck is no longer the reported low.
+    assert snap.next_month_minimum < Decimal("7000.00")
 
 
 def test_lookahead_minimum_direct_callers_still_get_a_plain_2_tuple(db_session):
