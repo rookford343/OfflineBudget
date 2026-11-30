@@ -8,8 +8,10 @@ stays locked and excluded.
 
 Synthetic scenario (made-up amounts): checking $5,000.00, a $2,000.00
 paycheck on the 1st, a card "Chase Sapphire" (closes 28th, due 25th) with a
-closed $1,500.00 statement due Dec 25 (locked) and $6,000.00 of spend since the statement closed (current balance $7,500.00) that
-makes the NEXT payoff (Jan 25) a big dip.
+closed $9,000.00 statement due Dec 25 (locked, drops checking to $0.00),
+$1,000.00 spent since the close (current balance $10,000.00; paid Jan 25,
+low $1,000.00), and a $4,000.00 one-off on Jan 27 (-$3,000.00), one day past
+the window. Only the masked walk through exactly Jan 25 gives $1,000.00.
 """
 from datetime import date
 from types import SimpleNamespace
@@ -22,7 +24,7 @@ from backend.services.budget_snapshot import SafetyCycle, _safety_cycle, compute
 
 CARD = "Chase Sapphire"
 # Computed with the old end-of-next-month window before the change (2026-11-30).
-LEFT_TO_SPEND_PINNED = Decimal("-4000.00")
+LEFT_TO_SPEND_PINNED = Decimal("1000.00")
 
 
 def _freeze_today(monkeypatch, fixed: date) -> None:
@@ -36,6 +38,10 @@ def _freeze_today(monkeypatch, fixed: date) -> None:
 
 
 def _scenario(db, monkeypatch, today: date, with_card=True, statement_day=28):
+    """Checking $5,000.00; $2,000.00 paycheck on the 1st; locked Dec 25 payoff
+    of $9,000.00; $1,000.00 spent since the close (Jan 25 payoff); and a
+    $4,000.00 one-off hitting checking on Jan 27, the day AFTER the window
+    ends, so a window that runs past the payoff would pick up a lower day."""
     _freeze_today(monkeypatch, today)
     user = models.User(username="cyclemargin", hashed_password="x", display_name="T")
     db.add(user)
@@ -50,7 +56,7 @@ def _scenario(db, monkeypatch, today: date, with_card=True, statement_day=28):
         db.add(models.CreditCard(
             user_id=user.id, name=CARD, credit_limit=Decimal("20000.00"),
             statement_day=statement_day, due_day=25, is_active=True,
-            current_balance=Decimal("7500.00"), balance_due=Decimal("1500.00"),
+            current_balance=Decimal("10000.00"), balance_due=Decimal("9000.00"),
             pending_charges=Decimal("0"), next_payment_date=date(2026, 12, 25),
             monthly_spend_estimate=Decimal("6000.00"),
         ))
@@ -59,6 +65,10 @@ def _scenario(db, monkeypatch, today: date, with_card=True, statement_day=28):
         amount=Decimal("2000.00"), type=models.RecurringType.income,
         frequency=models.RecurringFrequency.monthly, day_of_month=1,
         start_date=date(2026, 1, 1),
+    ))
+    db.add(models.PlannedExpense(
+        user_id=user.id, account_id=account.id, name="Late one-off",
+        amount=Decimal("4000.00"), expected_date=date(2027, 1, 27),
     ))
     db.commit()
     return user, account
@@ -80,6 +90,12 @@ def test_cycle_tie_goes_to_earliest_close():
     cards = [_card("Apple", 31, 25), _card("Chase", 28, 25)]
     assert _safety_cycle(cards, date(2026, 12, 1)) == SafetyCycle(
         "Chase", date(2026, 12, 28), date(2027, 1, 25))
+
+
+def test_cycle_tie_on_payoff_and_close_goes_to_name():
+    cards = [_card("Zeta", 28, 25), _card("Alpha", 28, 25), _card("Mid", 28, 25)]
+    assert _safety_cycle(cards, date(2026, 11, 30)) == SafetyCycle(
+        "Alpha", date(2026, 12, 28), date(2027, 1, 25))
 
 
 def test_cycle_closing_today_not_preferred_over_later_payoff():
@@ -108,29 +124,24 @@ def test_window_reaches_next_cycle_payoff(db_session, monkeypatch):
     today = date(2026, 11, 30)
     user, account = _scenario(db_session, monkeypatch, today)
     snap = compute_budget_snapshot(db_session, user, account.id, as_of=today)
-    window = budget_snapshot._lookahead_window(
-        db_session, user.id, account.id, today, include_unbilled_card_bills=False,
-    )
-    low_through_payoff, low_date = budget_snapshot._floor_minimum(
-        window.days, window.mask, today, end=date(2027, 1, 25),
-    )
-    assert low_date == date(2027, 1, 25)
-    assert low_through_payoff < _old_window_margin(db_session, user, account, today)
+    # Exactly the low through Jan 25 (checking $2,000.00 after the Jan 1
+    # paycheck, minus the $1,000.00 Jan 25 payoff). The Jan 27 one-off
+    # (-$3,000.00) sits two days past the payoff, so a window of
+    # payoff + 2 days reads -$3,000.00 and fails. The old window read $7,000.00.
+    assert snap.safety_margin == Decimal("1000.00")
+    assert _old_window_margin(db_session, user, account, today) == Decimal("7000.00")
     assert "through Jan 25" in str(snap.explain["safety_margin"])
-    assert snap.safety_margin < _old_window_margin(db_session, user, account, today)
 
 
 def test_locked_payoff_still_excluded(db_session, monkeypatch):
     today = date(2026, 11, 30)
     user, account = _scenario(db_session, monkeypatch, today)
     snap = compute_budget_snapshot(db_session, user, account.id, as_of=today)
-    window = budget_snapshot._lookahead_window(
-        db_session, user.id, account.id, today, include_unbilled_card_bills=False,
-    )
-    _, low_date = budget_snapshot._floor_minimum(
-        window.days, window.mask, today, end=date(2027, 1, 25),
-    )
-    assert low_date != date(2026, 12, 25)
+    # The locked Dec 25 payoff drops checking to $0.00, below the $1,000.00
+    # Jan 25 low. Safety Margin must read the masked low, not that dip, and
+    # the snapshot's own figure is what is asserted here.
+    assert snap.safety_margin == Decimal("1000.00")
+    assert snap.safety_margin != Decimal("0.00")
     assert snap.safety_cycle_close_date == date(2026, 12, 28)
 
 
@@ -149,8 +160,10 @@ def test_month_end_no_collapse(db_session, monkeypatch):
     today = date(2026, 11, 30)
     user, account = _scenario(db_session, monkeypatch, today)
     snap = compute_budget_snapshot(db_session, user, account.id, as_of=today)
-    assert snap.safety_margin != 0
-    assert snap.safety_margin_per_day != snap.safety_margin
+    # $1,000.00 over the 29 days from Nov 30 through the Dec 28 close.
+    assert snap.safety_margin == Decimal("1000.00")
+    assert snap.safety_cycle_days == 29
+    assert snap.safety_margin_per_day == Decimal("34.48")
 
 
 def test_no_cards_falls_back_to_next_month_end(db_session, monkeypatch):
