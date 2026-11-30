@@ -1,4 +1,4 @@
-export type LowestBalanceRow = { label: string; amount: number; date: string; isLookaheadRow: boolean };
+export type LowestBalanceRow = { label: string; amount: number; date: string; isLookaheadRow: boolean; note: string | null };
 
 /** [{ label, amount, date, isLookaheadRow }, ...] (0, 1, or 2 rows) for the
  *  "lowest balance" lines under the Household Snapshot cards. Ported
@@ -16,7 +16,7 @@ export function lowestBalanceRows(snapshot: any): LowestBalanceRow[] {
   if (lookaheadDate == null && nextMonthDate == null) return [];
 
   const quarterRow: LowestBalanceRow | null = lookaheadDate != null
-    ? { label: "Lowest in the next 3 months", amount: parseFloat(snapshot.lookahead_minimum), date: lookaheadDate, isLookaheadRow: true }
+    ? { label: "Lowest in the next 3 months", amount: parseFloat(snapshot.lookahead_minimum), date: lookaheadDate, isLookaheadRow: true, note: snapshot.lookahead_minimum_note ?? null }
     : null;
 
   if (nextMonthDate == null) return quarterRow ? [quarterRow] : [];
@@ -30,6 +30,7 @@ export function lowestBalanceRows(snapshot: any): LowestBalanceRow[] {
       amount: nextMonthAmount,
       date: nextMonthDate,
       isLookaheadRow: true,
+      note: snapshot.next_month_minimum_note ?? null,
     }];
   }
 
@@ -38,6 +39,7 @@ export function lowestBalanceRows(snapshot: any): LowestBalanceRow[] {
     amount: nextMonthAmount,
     date: nextMonthDate,
     isLookaheadRow: false,
+    note: snapshot.next_month_minimum_note ?? null,
   }];
   if (quarterRow) rows.push(quarterRow);
   return rows;

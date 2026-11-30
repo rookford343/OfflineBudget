@@ -7,6 +7,7 @@ export type WeeklyLow = {
   amount: string | null;
   date: string | null;
   status: "ok" | "warning" | "danger";
+  note?: string | null;
 };
 
 export type BarTone = "danger" | "warning" | "accent" | "bar" | "gap";

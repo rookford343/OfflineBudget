@@ -80,7 +80,9 @@ export function WeeklyLowsChart({
         ))}
       </div>
       <p data-testid="bar-caption" className="text-[13px] text-muted mt-1 min-h-[1.25rem]">
-        {selected != null && lows[selected] ? barLabel(lows[selected], hidden) : ""}
+        {selected != null && lows[selected]
+          ? barLabel(lows[selected], hidden) + (lows[selected].note ? ` · ${lows[selected].note}` : "")
+          : ""}
       </p>
     </div>
   );

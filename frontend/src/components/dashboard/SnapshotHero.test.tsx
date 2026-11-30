@@ -64,6 +64,20 @@ describe("SnapshotHero", () => {
     expect(content).toContain("Week of Dec 15: no forecast low");
   });
 
+  test("lowest rows show the cause note after the date, even when hidden", () => {
+    const note = "after the Chase Sapphire statement payment";
+    const s = baseSnapshot();
+    s.next_month_minimum_note = note;
+    s.lookahead_minimum_note = note;
+    const shown = render(s, false);
+    expect(shown).toMatch(/on Dec 14<span class="text-muted"> · after the Chase Sapphire statement payment<\/span>/);
+    const hiddenHtml = render(s, true);
+    expect(hiddenHtml).toContain(note);
+    expect(render(baseSnapshot(), false)).not.toContain("statement payment");
+    const content = hiddenHtml.replace(/ class="[^"]*"/g, "").replace(/ style="[^"]*"/g, "").replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/below \$0/g, "");
+    for (const leak of ["250", "1987", "777", "333", "1050", "640"]) expect(content).not.toContain(leak);
+  });
+
   test("positive Safety Margin is green, never amber or red", () => {
     for (const v of ["250.00", "0.00"]) {
       const s = baseSnapshot();

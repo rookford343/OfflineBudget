@@ -142,7 +142,8 @@ export function SnapshotHero({
           <div key={row.label}>
             <p className={`text-[13px] text-muted ${i === 0 ? "mt-3" : "mt-1"}`}>
               {row.label}:{" "}
-              <span className={`font-semibold tabular-nums ${figureClass}`}>{m(row.amount)}</span> on {shortDate(row.date)}{" "}
+              <span className={`font-semibold tabular-nums ${figureClass}`}>{m(row.amount)}</span> on {shortDate(row.date)}
+              {row.note && <span className="text-muted"> · {row.note}</span>}{" "}
               {row.isLookaheadRow && (
                 <span className="inline-flex align-middle">
                   <HowCalculated title="3-month lowest point" explanations={[snapshot.explain?.lookahead_minimum]} />

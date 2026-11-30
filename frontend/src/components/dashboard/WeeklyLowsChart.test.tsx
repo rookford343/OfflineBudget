@@ -38,6 +38,22 @@ describe("WeeklyLowsChart tap caption", () => {
   });
 });
 
+describe("WeeklyLowsChart cause note", () => {
+  const noted: WeeklyLow[] = [lows[0], { ...lows[1], note: "after the Chase Sapphire statement payment" }];
+
+  test("caption appends the note", () => {
+    const html = renderToStaticMarkup(<WeeklyLowsChart lows={noted} hidden={false} cushion={500} initialSelected={1} />);
+    expect(caption(html)).toBe(barLabel(noted[1], false) + " · after the Chase Sapphire statement payment");
+  });
+
+  test("hidden: note still shows, amount stays masked", () => {
+    const html = renderToStaticMarkup(<WeeklyLowsChart lows={noted} hidden cushion={500} initialSelected={1} />);
+    const text = caption(html)!;
+    expect(text).toContain("after the Chase Sapphire statement payment");
+    expect(text).not.toMatch(/250|\$/);
+  });
+});
+
 describe("WeeklyLowsChart geometry and order", () => {
   const render = (hidden = false) =>
     renderToStaticMarkup(
