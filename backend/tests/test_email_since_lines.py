@@ -281,12 +281,12 @@ def test_section_follows_the_hero_with_label_delta_and_cause(db_session, monkeyp
     user = _moved_world(db_session, monkeypatch)
     changes = _explained(db_session, user)
     html, text = generate_daily_summary(db_session, user, since_changes=changes)
-    # Restyle: "what changed" now sits right after the hero / Needs attention.
-    assert html.index("data-ob='margin-figure'") < html.index(CHANGES_TITLE) < html.index("Checking Accounts")
-    block = html[html.index(CHANGES_TITLE):html.index("Checking Accounts")]
+    # Owner 2026-11-30: "what changed" is the LAST section, after the hero and everything else.
+    assert html.index("data-ob='margin-figure'") < html.index("Checking Accounts") < html.index(CHANGES_TITLE)
+    block = html[html.index(CHANGES_TITLE):]
     assert "Safety Margin" in block and "−$400.00" in block
     assert "new pending Test Visa charges" in block
-    tail = text[text.index(CHANGES_TITLE.upper()):text.index("CHECKING ACCOUNTS")]
+    tail = text[text.index(CHANGES_TITLE.upper()):]
     assert tail.rstrip().splitlines()[-1].startswith("    ")
     assert "Safety Margin" in tail and "−$400.00" in tail and "new pending Test Visa" in tail
     assert tail.index("Example Shop Number 0") < tail.index("Example Shop Number 1")
@@ -298,6 +298,22 @@ def test_no_section_without_a_previous_email_or_a_move(db_session, monkeypatch):
     for changes in (None, [], _explained(db_session, user)):
         html, text = generate_daily_summary(db_session, user, since_changes=changes)
         assert CHANGES_TITLE not in html and CHANGES_TITLE.upper() not in text
+
+
+def test_what_changed_is_the_last_section(db_session, monkeypatch):
+    from backend.services.summary_generator import generate_weekly_digest
+    user = _moved_world(db_session, monkeypatch)
+    account = db_session.query(models.Account).first()
+    digest = generate_weekly_digest(db_session, user, account.id)
+    changes = _explained(db_session, user)
+    html, text = generate_daily_summary(db_session, user, weekly_digest=digest, since_changes=changes)
+    for body, title, heads in (
+        (html, CHANGES_TITLE, ("Spending this month", "Credit Cards", "Weekly Digest")),
+        (text, CHANGES_TITLE.upper(), ("SPENDING THIS MONTH", "CREDIT CARDS", "WEEKLY DIGEST")),
+    ):
+        for head in heads:
+            assert head in body, head
+            assert body.index(head) < body.index(title), head
 
 
 def test_no_section_when_nothing_moved(db_session, monkeypatch):

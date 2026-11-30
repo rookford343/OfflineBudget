@@ -769,12 +769,12 @@ def generate_daily_summary(
 {last_pull_html}
 {household_html}
 {needs_html}
-{changes_html}
 {_email_section("Checking Accounts", f"<table style='width:100%;font-size:14px'>{acct_rows}</table>")}
 {_email_section("Upcoming (next 7 days)", f"<table style='width:100%;font-size:14px'>{upcoming_rows}</table>")}
 {_email_section("Credit Cards", f"<table style='width:100%;font-size:14px'>{card_rows}</table>")}
 {weekly_html}
 {month_section_html}
+{changes_html}
 <p class='ob-muted' style='color:#64748b;font-size:11px;margin-top:20px;text-align:center'>Sent by OfflineBudget</p>
 </div>
 </body></html>"""
@@ -847,7 +847,7 @@ def generate_daily_summary(
     last_pull_text = f"{last_pull}\n" if last_pull else ""
     text = f"""OfflineBudget Daily Summary — {today.strftime("%B %-d, %Y")}
 {last_pull_text}{stale_text}
-{household_text}{changes_text}
+{household_text}
 CHECKING ACCOUNTS
 {acct_text}
 
@@ -857,7 +857,7 @@ UPCOMING BILLS (next 7 days)
 CREDIT CARDS
 {card_text}
 
-{weekly_text}{month_section_text}"""
+{weekly_text}{month_section_text}{changes_text}"""
     return html, text
 
 
