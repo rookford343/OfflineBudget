@@ -1605,6 +1605,7 @@ def build_forecast(
                     name="Interest Credit",
                     amount=monthly_interest,
                     type="income",
+                    category_name=None,
                     is_actual=False,
                 ))
 
