@@ -2244,6 +2244,15 @@ class BudgetSnapshot(BaseModel):
     # without it (e.g. test_summary_generator_next_month_low's
     # _blank_snapshot) keep working unchanged.
     safety_margin_today: Decimal = Decimal("0")
+    # Safety Margin's window ends at the payoff of the card statement being
+    # spent into (owner, 2026-11-30). safety_margin_per_day spreads the full
+    # Safety Margin over the days until that statement closes (inclusive of
+    # today); with no qualifying card the cycle fields are None and the per-day
+    # figure equals safety_margin_today.
+    safety_cycle_card: Optional[str] = None
+    safety_cycle_close_date: Optional[date] = None
+    safety_cycle_days: Optional[int] = None
+    safety_margin_per_day: Decimal = Decimal("0")
     # How many active cards carry fresh pending charges, and their combined
     # total (pending.card_pending, non-zero cards only). Defaulted so existing
     # callers/fixtures building a BudgetSnapshot without them keep working.

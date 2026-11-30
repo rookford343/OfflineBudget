@@ -18,7 +18,7 @@ from backend.services.forecast_walk import floor_mask, standard_walk
 from backend.services.cushion import DEFAULT_CUSHION, cushion_for, cushion_status
 from backend.services.forecast_engine import (
     ScenarioProposal,
-    _most_recent_occurrence_on_or_before, _next_occurrence_on_or_after,
+    _card_payoff_date_for_charge, _most_recent_occurrence_on_or_before, _next_occurrence_on_or_after,
 )
 from backend.services.card_spending import card_month_spending
 from backend.services.pending import card_pending
@@ -414,6 +414,35 @@ def _next_calendar_month_bounds(as_of: date) -> tuple[date, date, str]:
     return start, end, start.strftime("%B")
 
 
+class SafetyCycle(NamedTuple):
+    """The card statement cycle Safety Margin looks through: the card, the date
+    its open statement closes, and the date that statement is paid."""
+    card_name: str
+    close_date: date
+    payoff_date: date
+
+
+def _safety_cycle(active_cards, as_of: date) -> "SafetyCycle | None":
+    """The cycle whose payment ends the Safety Margin window (owner, 2026-11-30).
+
+    For each card with a statement_day and due_day: the close is the next
+    statement day on or after as_of, the payoff is when a charge made today
+    leaves checking. The anchor is the LATEST payoff; ties go to the earliest
+    close, then the card name. None when no card qualifies."""
+    cycles = [
+        SafetyCycle(
+            card.name,
+            _next_occurrence_on_or_after(card.statement_day, as_of),
+            _card_payoff_date_for_charge(card, as_of),
+        )
+        for card in active_cards
+        if card.statement_day and card.due_day
+    ]
+    if not cycles:
+        return None
+    return min(cycles, key=lambda c: (-c.payoff_date.toordinal(), c.close_date, c.card_name))
+
+
 def _next_month_minimum(
     window: LookaheadWindow, as_of: date,
 ) -> tuple[Decimal, date | None, date, str]:
@@ -729,6 +758,12 @@ def compute_budget_snapshot(
     # week's figures negative for weeks before it mattered. That low is now
     # a warning signal instead: lookahead_minimum + lookahead_status below.
     _nm_start, safety_window_end, _ = _next_calendar_month_bounds(as_of)
+    # Since 2026-11-30 the window ends at the payment of the statement being
+    # spent into now (see _safety_cycle), so a charge made today is covered
+    # through the day it leaves checking. No qualifying card keeps the old end.
+    safety_cycle = _safety_cycle(active_cards, as_of)
+    if safety_cycle is not None:
+        safety_window_end = safety_cycle.payoff_date
     if lookahead_window.days:
         safety_low, safety_low_date = _floor_minimum(
             lookahead_window.days, lookahead_window.mask, as_of, end=safety_window_end,
@@ -873,6 +908,15 @@ def compute_budget_snapshot(
     # safety_margin_weekly prorated by the same days-left-this-week divisor,
     # quantized the same way (the user, 2026-10-29).
     safety_margin_today = (safety_margin_weekly / Decimal(days_left_in_week)).quantize(Decimal("0.01"))
+    # The hero figure spreads the full Safety Margin over the days until the
+    # anchor card's statement closes (inclusive of today, at least 1), so it does
+    # not collapse on the last day of a month. No cycle: today's per-day figure.
+    if safety_cycle is not None:
+        safety_cycle_days = max(1, (safety_cycle.close_date - as_of).days + 1)
+        safety_margin_per_day = (safety_margin / Decimal(safety_cycle_days)).quantize(Decimal("0.01"))
+    else:
+        safety_cycle_days = None
+        safety_margin_per_day = safety_margin_today
 
     cards = [
         CardSnapshot(
@@ -995,6 +1039,19 @@ def compute_budget_snapshot(
             .start("Safety Margin (this week)", safety_margin_weekly)
             .divide("Days left this week", Decimal(days_left_in_week))
             .build(safety_margin_today),
+        "safety_margin_per_day": (
+            ExplainBuilder("Safety Margin per day")
+            .start("Safety Margin", safety_margin)
+            .divide(
+                f"Days until {safety_cycle.card_name} closes {safety_cycle.close_date:%b %-d}",
+                Decimal(safety_cycle_days),
+            )
+            .build(safety_margin_per_day)
+            if safety_cycle is not None
+            else ExplainBuilder("Safety Margin per day")
+            .start("Safety Margin today", safety_margin_today)
+            .build(safety_margin_per_day)
+        ),
         "lookahead_minimum": ExplainBuilder("3-month lowest point")
             .start("Lowest projected checking balance", display_min, note=_low_note(display_min_date, _cause_note(display_window, display_min_date)),
                    informational_children=lookahead_informational_children)
@@ -1028,6 +1085,10 @@ def compute_budget_snapshot(
         safety_margin=safety_margin,
         safety_margin_weekly=safety_margin_weekly,
         safety_margin_today=safety_margin_today,
+        safety_cycle_card=safety_cycle.card_name if safety_cycle else None,
+        safety_cycle_close_date=safety_cycle.close_date if safety_cycle else None,
+        safety_cycle_days=safety_cycle_days,
+        safety_margin_per_day=safety_margin_per_day,
         pending_cards_count=pending_cards_count,
         pending_cards_total=pending_cards_total,
         days_remaining_in_month=days_remaining,

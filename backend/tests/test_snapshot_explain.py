@@ -11,6 +11,7 @@ FIELD = {
     "safety_margin": "safety_margin",
     "safety_margin_week": "safety_margin_weekly",
     "safety_margin_today": "safety_margin_today",
+    "safety_margin_per_day": "safety_margin_per_day",
     "lookahead_minimum": "lookahead_minimum",
     "next_month_minimum": "next_month_minimum",
 }

@@ -751,13 +751,14 @@ def test_safety_margin_counts_this_months_remaining_card_bills_exactly_once(db_s
     yet charged, with "Late" counted once (by the subtraction), not twice,
     not zero times.
 
-    Since 2026-11-06 Safety Margin's low runs only through the end of next
-    month (4/30 here), so the 5/3 carried cycle -- still the 3-month low --
-    falls outside it. Inside that window neither walk has paid "Late" yet
-    (it rides the 5/3 payment), so both walks agree there and the
-    subtraction is the one place it's counted: Safety Margin equals the
-    Forecast-tab walk's next-month low minus "Late". Before, the window
-    reached 5/3 and Safety Margin equalled the full walk's 3-month low."""
+    Since 2026-11-30 Safety Margin's window ends at the payment of the card
+    cycle being spent into (here 5/3), so the carried 5/3 cycle -- the
+    3-month low -- is inside it. The floor walk pays that cycle without
+    "Late" (the subtraction counts it), the Forecast-tab walk pays it with
+    "Late"; both land on the same figure: Safety Margin equals the full
+    walk's 3-month low. (From 2026-11-06 to 2026-11-30 the window ended at
+    the end of next month and this was the full walk's next-month low minus
+    "Late".)"""
     from backend.services import budget_snapshot
 
     user, account, today = _floor_cycle_scenario(db_session, monkeypatch)
@@ -772,11 +773,8 @@ def test_safety_margin_counts_this_months_remaining_card_bills_exactly_once(db_s
     assert snap.lookahead_minimum_date == full_low_date
     assert snap.lookahead_minimum == full_low
 
-    window_low, window_low_date = budget_snapshot._floor_minimum(
-        full, mask, today, end=date(2026, 4, 30),
-    )
-    assert window_low_date is not None and window_low_date <= date(2026, 4, 30)
-    assert snap.safety_margin == window_low - Decimal("40.00")
+    assert snap.safety_cycle_card == "Chase"
+    assert snap.safety_margin == full_low
 
 
 # --- 4. A statement close that already passed but hasn't billed yet -------
