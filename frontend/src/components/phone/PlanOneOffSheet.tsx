@@ -299,7 +299,7 @@ export default function PlanOneOffSheet({ open, onOpenChange, accountId, hidden 
                   {money(hidden, weekly.before)} → {money(hidden, weekly.after)}
                 </p>
                 <p className="text-sm text-gray-600 dark:text-gray-300">
-                  This month: {money(hidden, preview.safety_margin.before)} → {money(hidden, preview.safety_margin.after)}
+                  Safety Margin: {money(hidden, preview.safety_margin.before)} → {money(hidden, preview.safety_margin.after)}
                 </p>
                 {!split && preview.card_payment && (
                   <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">

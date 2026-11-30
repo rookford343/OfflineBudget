@@ -1322,7 +1322,7 @@ export default function Forecast() {
                         {fmt(installmentsPreview.safety_margin_weekly.before)} → {fmt(installmentsPreview.safety_margin_weekly.after)}
                       </p>
                       <p className="text-sm text-gray-600 dark:text-gray-300">
-                        This month: {fmt(installmentsPreview.safety_margin.before)} → {fmt(installmentsPreview.safety_margin.after)}
+                        Safety Margin: {fmt(installmentsPreview.safety_margin.before)} → {fmt(installmentsPreview.safety_margin.after)}
                       </p>
                       {installmentsPreview.card_payments?.map((cp: { card_id: number; due: string; amount: number | string }, i: number) => (
                         <p key={i} className="mt-1 text-sm text-gray-600 dark:text-gray-300">

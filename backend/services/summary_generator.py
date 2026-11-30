@@ -826,7 +826,7 @@ def generate_daily_summary(
                if snap.pending_cards_count > 0 else "")
             + f"  Spendable this week: {fmt(snap.left_to_spend_weekly)}\n"
             + _since_text(since.get(SINCE_SPENDABLE))
-            + f"  Monthly: {fmt(snap.left_to_spend)} left to spend, {fmt(snap.safety_margin)} before your spending starts eating into savings.\n"
+            + f"  Monthly: {fmt(snap.left_to_spend)} left to spend.\n"
             + lowest_text
         )
     else:

@@ -272,19 +272,23 @@ def _moved_world(db, monkeypatch, pending=2):
     user, _ = _world(db, monkeypatch)
     _add_pending(db, user, pending)
     _set_previous(db, user, "safety_margin", D("-400.00"))
-    # The weekly reading is still tracked (metric_diff derives from it).
+    # The email's headline delta follows `safety_margin`; the weekly figure is
+    # still stored as its own reading, and the receipt tests below ask for it.
     _set_previous(db, user, "safety_margin_week", D("-400.00"))
     return user
 
 
 def test_section_follows_the_hero_with_label_delta_and_cause(db_session, monkeypatch):
     user = _moved_world(db_session, monkeypatch)
-    changes = _explained(db_session, user)
+    # The keys the real email asks for: the weekly reading is not one of them.
+    from backend.services.summary_generator import SINCE_KEYS
+    changes = _explained(db_session, user, keys=SINCE_KEYS)
     html, text = generate_daily_summary(db_session, user, since_changes=changes)
     # Owner 2026-11-30: "what changed" is the LAST section, after the hero and everything else.
     assert html.index("data-ob='margin-figure'") < html.index("Checking Accounts") < html.index(CHANGES_TITLE)
     block = html[html.index(CHANGES_TITLE):]
     assert "Safety Margin" in block and "−$400.00" in block
+    assert "(this week)" not in block
     assert "new pending Test Visa charges" in block
     tail = text[text.index(CHANGES_TITLE.upper()):]
     assert tail.rstrip().splitlines()[-1].startswith("    ")
@@ -568,9 +572,9 @@ def _bump_old_receipt(db, user, key, amount):
 
 
 def test_receipt_key_carries_old_new_and_math(db_session, monkeypatch):
-    # safety_margin_week's own math comes from its parent safety_margin (see
-    # _receipt_math) since its own tree is a thin divide skeleton with
-    # nothing to diff -- bump the parent's stored row to get a real line.
+    # safety_margin_week's own tree is only "Safety Margin / weeks left", so
+    # its receipt math is read from its parent safety_margin (DERIVED_FROM in
+    # metric_diff). Bump the parent's stored row to get a real line.
     user = _moved_world(db_session, monkeypatch)
     _bump_old_receipt(db_session, user, "safety_margin", D("1.00"))
     changes = _explained(db_session, user, receipt_keys=frozenset({"safety_margin_week"}))

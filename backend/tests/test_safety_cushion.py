@@ -87,7 +87,7 @@ def test_safety_margin_reads_next_months_low_not_the_3_month_low(db_session, mon
     # rule it was -$1,600.00.
     assert snap.safety_margin == Decimal("3100.00")
     ex = snap.explain["safety_margin"]
-    assert ex.rows[0].label == "Next month's lowest point"
+    assert ex.rows[0].label == "Lowest point through Apr 30"
     assert ex.rows[0].amount == Decimal("3100.00")
     assert "through Apr 30" in ex.rows[0].note
     assert ex.result == snap.safety_margin

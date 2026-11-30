@@ -9,7 +9,7 @@ import { lowestBalanceRows } from "../../lib/lowestBalanceRows";
 import { safetyMarginTone, spendableTone, type WeeklyLow } from "../../lib/weeklyLows";
 
 export const SPENDABLE_HELP = "How much you can spend on everyday things (groceries, eating out, shopping) between now and the end of the week, after bills, savings, and tithing are already set aside.\n\nGoes down as you spend. If it's negative, you've spent more than this week's share — it'll say \"over pace\" and show what to pull back.";
-export const MARGIN_HELP = "The lowest your checking account is projected to go over the next 3 months, after also setting aside the credit card bills still coming due this month.\n\nPositive means that's how much room you have above $0 before you'd need to pull from savings. Negative means the plan already dips into savings, even before anything unexpected happens — worth a closer look before a big purchase.";
+export const MARGIN_HELP = "The lowest your checking account is projected to go from today through the payment date of the card statement you're charging to now. A statement payment that's already locked in is left out, and the card bills not yet charged this month are subtracted.\n\nPositive means that's how much room you have above $0 before you'd need to pull from savings. Negative means the plan already dips into savings, even before anything unexpected happens.";
 
 const shortDate = (iso: string) =>
   new Date(iso + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -64,7 +64,7 @@ export function SnapshotHero({
           }}
           expectedFields={[
             { key: "left_to_spend", label: "Left to Spend (monthly)" },
-            { key: "safety_margin", label: "Safety Margin (monthly)" },
+            { key: "safety_margin", label: "Safety Margin" },
           ]}
           className="ml-auto"
         />

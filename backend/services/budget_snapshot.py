@@ -425,15 +425,17 @@ class SafetyCycle(NamedTuple):
 def _safety_cycle(active_cards, as_of: date) -> "SafetyCycle | None":
     """The cycle whose payment ends the Safety Margin window (owner, 2026-11-30).
 
-    For each card with a statement_day and due_day: the close is the next
-    statement day on or after as_of, the payoff is when a charge made today
-    leaves checking. The anchor is the LATEST payoff; ties go to the earliest
+    For each card with a statement_day and due_day: the close is the first
+    statement day strictly AFTER as_of (a charge on close day posts to the next
+    statement), the payoff is when a charge made tomorrow leaves checking, so
+    close and payoff stay paired. The anchor is the LATEST payoff; ties go to the earliest
     close, then the card name. None when no card qualifies."""
+    tomorrow = as_of + timedelta(days=1)
     cycles = [
         SafetyCycle(
             card.name,
-            _next_occurrence_on_or_after(card.statement_day, as_of),
-            _card_payoff_date_for_charge(card, as_of),
+            _next_occurrence_on_or_after(card.statement_day, tomorrow),
+            _card_payoff_date_for_charge(card, tomorrow),
         )
         for card in active_cards
         if card.statement_day and card.due_day
@@ -979,7 +981,7 @@ def compute_budget_snapshot(
             + "."
             + _includes_sentence(cause)
         )
-    # Safety Margin's starting low is next month's lowest point, from its own
+    # Safety Margin's starting low is the window's lowest point, from its own
     # walk, which leaves this month's not-yet-charged card bills out (they're
     # subtracted on the next row), so it can read higher than "Lowest next
     # month" shown elsewhere. The note says so rather than letting the two
@@ -1026,7 +1028,7 @@ def compute_budget_snapshot(
             .divide("Days left this week", Decimal(days_left_in_week))
             .build(spendable_today),
         "safety_margin": ExplainBuilder("Safety Margin")
-            .start("Next month's lowest point", safety_low, note=safety_low_note,
+            .start(f"Lowest point through {safety_window_end:%b %-d}", safety_low, note=safety_low_note,
                    informational_children=safety_cc_line_children)
             .subtract("This month's card bills", cc_budget_total,
                       note="Every recurring subscription charged to a card this month")
@@ -1043,7 +1045,7 @@ def compute_budget_snapshot(
             ExplainBuilder("Safety Margin per day")
             .start("Safety Margin", safety_margin)
             .divide(
-                f"Days until {safety_cycle.card_name} closes {safety_cycle.close_date:%b %-d}",
+                f"Days left until {safety_cycle.card_name} closes {safety_cycle.close_date:%b %-d} (including today)",
                 Decimal(safety_cycle_days),
             )
             .build(safety_margin_per_day)

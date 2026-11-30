@@ -8,7 +8,7 @@ stays locked and excluded.
 
 Synthetic scenario (made-up amounts): checking $5,000.00, a $2,000.00
 paycheck on the 1st, a card "Chase Sapphire" (closes 28th, due 25th) with a
-closed $9,000.00 statement due Dec 25 (locked, drops checking to $0.00),
+closed $9,000.00 statement due Dec 25 (locked; the payoff is masked out),
 $1,000.00 spent since the close (current balance $10,000.00; paid Jan 25,
 low $1,000.00), and a $4,000.00 one-off on Jan 27 (-$3,000.00), one day past
 the window. Only the masked walk through exactly Jan 25 gives $1,000.00.
@@ -104,6 +104,11 @@ def test_cycle_closing_today_not_preferred_over_later_payoff():
     assert _safety_cycle(cards, date(2026, 11, 30)).card_name == "Chase"
 
 
+def test_cycle_on_close_day_moves_to_next_close():
+    assert _safety_cycle([_card("Chase", 28, 25)], date(2026, 12, 28)) == SafetyCycle(
+        "Chase", date(2027, 1, 28), date(2027, 2, 25))
+
+
 def test_cycle_none_without_cards_or_statement_day():
     assert _safety_cycle([], date(2026, 11, 30)) is None
     assert _safety_cycle([_card("X", None, 25), _card("Y", 28, None)], date(2026, 11, 30)) is None
@@ -137,9 +142,8 @@ def test_locked_payoff_still_excluded(db_session, monkeypatch):
     today = date(2026, 11, 30)
     user, account = _scenario(db_session, monkeypatch, today)
     snap = compute_budget_snapshot(db_session, user, account.id, as_of=today)
-    # The locked Dec 25 payoff drops checking to $0.00, below the $1,000.00
-    # Jan 25 low. Safety Margin must read the masked low, not that dip, and
-    # the snapshot's own figure is what is asserted here.
+    # The locked Dec 25 payoff ($9,000.00 out of checking) dips below the
+    # $1,000.00 Jan 25 low. Safety Margin must read the masked low, not that dip.
     assert snap.safety_margin == Decimal("1000.00")
     assert snap.safety_margin != Decimal("0.00")
     assert snap.safety_cycle_close_date == date(2026, 12, 28)
@@ -152,18 +156,29 @@ def test_per_day_spreads_to_close(db_session, monkeypatch):
     assert snap.safety_cycle_card == CARD
     assert snap.safety_cycle_close_date == date(2026, 12, 28)
     assert snap.safety_cycle_days == 29
-    assert snap.safety_margin_per_day == (snap.safety_margin / 29).quantize(Decimal("0.01"))
+    # $1,000.00 over the 29 days from Nov 30 through the Dec 28 close: no collapse.
+    assert snap.safety_margin == Decimal("1000.00")
+    assert snap.safety_margin_per_day == Decimal("34.48")
     assert "safety_margin_per_day" in snap.explain
 
 
-def test_month_end_no_collapse(db_session, monkeypatch):
-    today = date(2026, 11, 30)
+def test_close_day_snapshot_looks_to_next_payoff(db_session, monkeypatch):
+    today = date(2026, 12, 28)
     user, account = _scenario(db_session, monkeypatch, today)
     snap = compute_budget_snapshot(db_session, user, account.id, as_of=today)
-    # $1,000.00 over the 29 days from Nov 30 through the Dec 28 close.
-    assert snap.safety_margin == Decimal("1000.00")
-    assert snap.safety_cycle_days == 29
-    assert snap.safety_margin_per_day == Decimal("34.48")
+    assert snap.safety_cycle_close_date == date(2027, 1, 28)
+    assert snap.safety_cycle_days > 1
+    assert "through Feb 25" in str(snap.explain["safety_margin"])
+
+
+def test_window_end_same_on_the_1st_as_the_day_before(db_session, monkeypatch):
+    ends = []
+    for i, today in enumerate((date(2026, 11, 30), date(2026, 12, 1))):
+        user, account = _scenario(db_session, monkeypatch, today)
+        user.username = f"cyclemargin{i}"
+        snap = compute_budget_snapshot(db_session, user, account.id, as_of=today)
+        ends.append("through Jan 25" in str(snap.explain["safety_margin"]))
+    assert ends == [True, True]
 
 
 def test_no_cards_falls_back_to_next_month_end(db_session, monkeypatch):
