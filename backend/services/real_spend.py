@@ -174,8 +174,16 @@ def classified_rows(
     include_cards: bool = True,
 ) -> list[ClassifiedRow]:
     """Every actual checking row and card row in [start, end] with its
-    verdict. `account_id` narrows the checking side only and `card_id` the
-    card side only, matching the Spending page filters."""
+    verdict, matching the Spending page source dropdown. Choosing a source
+    isolates it: `card_id` alone returns only that card's rows (the checking
+    side is skipped) and `account_id` alone returns only that account's rows
+    (the card side is skipped). With both set, each narrows its own side, and
+    with neither both sides are returned in full. `include_checking` and
+    `include_cards` can still turn a side off on top of that."""
+    if card_id and not account_id:
+        include_checking = False
+    if account_id and not card_id:
+        include_cards = False
     out: list[ClassifiedRow] = []
     if include_checking:
         q = db.query(models.Transaction).options(joinedload(models.Transaction.category)).filter(
