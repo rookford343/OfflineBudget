@@ -397,3 +397,4 @@ Hand-bumped alongside `CALC_VERSION`. One line per version, newest last.
 - v15: the Dashboard's lowest points now include a statement payment that is already locked in, matching the Forecast tab; Safety Margin still leaves it out
 - v16: a one-off charged to a card no longer lowers the savings forecast; card bills are paid from checking only
 - v17: Safety Margin now looks through the payment date of the card statement you are spending into, not just the end of next month, and its per-day figure spreads over the days until that statement closes
+- v18: a card bill whose real charge already showed up on its card (pending or posted, up to 7 days early) counts as charged now: Safety Margin, Left to Spend and the Forecast tab's card estimate no longer count it a second time until its date

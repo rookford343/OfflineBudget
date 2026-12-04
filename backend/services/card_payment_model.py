@@ -30,6 +30,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session, joinedload
 
 from backend import models
+from backend.services.card_bill_early_charge import EARLY_CHARGE_DAYS, CardBill, early_charged_card_bills
 from backend.services.card_matching import match_payment_card
 from backend.services.forecast_engine import (
     ScenarioProposal,
@@ -375,10 +376,28 @@ def card_payment_plan(
             # subscriptions (found live 2026-10-30). The Forecast page keeps
             # every bill in the payoff.
             subscriptions_before_close = Decimal("0")
+            # A bill whose real charge already showed up on this card (pending
+            # or posted) is inside `carried`; adding it again as a subscription
+            # still to post counted it twice until its date (v18; see
+            # services/card_bill_early_charge.py). Both walks skip it.
+            early_window_end = min(next_close, today + timedelta(days=EARLY_CHARGE_DAYS))
+            early_charged = early_charged_card_bills(
+                db, user_id,
+                [
+                    CardBill(item.id, card.id, item.name, d, amount_on(item, d))
+                    for item in card_items_by_card.get(card.id, [])
+                    for d in (today + timedelta(days=n)
+                              for n in range(1, (early_window_end - today).days + 1))
+                    if _fires_on(item, d)
+                ],
+                today,
+            )
             cursor = today + timedelta(days=1)
             while cursor <= next_close:
                 for item in card_items_by_card.get(card.id, []):
                     if not _fires_on(item, cursor):
+                        continue
+                    if (item.id, cursor) in early_charged:
                         continue
                     if (
                         not include_unbilled_card_bills

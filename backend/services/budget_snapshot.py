@@ -22,6 +22,7 @@ from backend.services.forecast_engine import (
 )
 from backend.services.card_spending import card_month_spending
 from backend.services.pending import card_pending
+from backend.services.card_bill_early_charge import CardBill, early_charged_card_bills
 from backend.services.card_payment_model import CardPayment
 from backend.services.month_base import build_month_base, card_bill_occurrences
 from backend.services.spendable_pacer import compute_weekly_spendable
@@ -73,6 +74,15 @@ def leftover_parts(
         Decimal("0"),
     )
     card_bills = card_bill_occurrences(base)
+    # A bill whose real charge already showed up on its card before the bill's
+    # date (pending or posted) is charged now, not on its date: card spending
+    # and the card's pending already hold the real charge (v18; see
+    # services/card_bill_early_charge.py).
+    early_charged = early_charged_card_bills(
+        db, user.id,
+        [CardBill(o.recurring_item_id, o.card_id, o.name, o.date, o.amount) for o in card_bills],
+        as_of,
+    )
     # The total also holds a scenario's proposed card bills: the safety walk
     # leaves every card bill still to charge this month out of the card
     # payment, so this total is the only place a proposal's bill is
@@ -80,7 +90,11 @@ def leftover_parts(
     card_bills_total = sum((o.amount for o in card_bill_occurrences(base, include_proposed=True)), Decimal("0"))
     return LeftoverParts(
         card_bills_total=card_bills_total,
-        card_bills_charged=sum((o.amount for o in card_bills if o.date <= as_of), Decimal("0")),
+        card_bills_charged=sum(
+            (o.amount for o in card_bills
+             if o.date <= as_of or (o.recurring_item_id, o.date) in early_charged),
+            Decimal("0"),
+        ),
         income=base.income_total, expenses=base.expense_total,
         savings_budget=base.savings_budget, committed_savings=base.committed_savings,
         groceries_budget=base.groceries_budget, leftover=base.left_over,

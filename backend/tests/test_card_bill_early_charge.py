@@ -1,0 +1,174 @@
+"""A card bill charged before its own date is counted once (v18).
+
+A card subscription modelled on the 8th showed up as a pending card charge a
+few days early. Until v18 the bill counted as charged only once its date
+passed, so between the charge and the 8th it was counted twice: the real
+charge was in the card's pending (inside the cycle estimate's `carried` and
+Left to Spend's card spending), and the bill was still "to come" (subtracted
+again by Safety Margin and Left to Spend, and added again to the Forecast
+tab's cycle estimate as a subscription still to post).
+
+All names and amounts are invented; the repo is public.
+"""
+from datetime import date, datetime
+from decimal import Decimal
+
+from backend import models
+from backend.services.budget_snapshot import leftover_parts
+from backend.services.card_bill_early_charge import CardBill, early_charged_card_bills
+from backend.services.card_payment_model import card_payments
+from backend.tests.test_budget_snapshot_calendar_month import _seed, _snap, _txn
+
+AS_OF = date(2026, 10, 3)
+DUE = date(2026, 10, 8)
+
+
+def _bill(db, user, checking, card, *, name="Acme Stream", amount="15.00", day=8,
+          freq=models.RecurringFrequency.monthly):
+    item = models.RecurringItem(
+        user_id=user.id, account_id=checking.id, card_id=card.id, name=name,
+        amount=Decimal(amount), type=models.RecurringType.expense,
+        frequency=freq, day_of_month=day, start_date=date(2026, 1, 1),
+    )
+    db.add(item)
+    db.flush()
+    return item
+
+
+def _pending(db, card, d, amount, merchant="ACME STREAM"):
+    db.add(models.CardPendingTransaction(
+        user_id=card.user_id, card_id=card.id, external_id=f"p-{d.isoformat()}-{amount}",
+        date=d, amount=Decimal(amount), merchant=merchant, synced_at=datetime(2026, 10, 3, 7, 0),
+    ))
+    db.flush()
+
+
+def _charged(db, user):
+    return leftover_parts(db, user, AS_OF).card_bills_charged
+
+
+def test_pending_charge_before_due_date_counts_the_bill_as_charged(db_session):
+    user, checking, card = _seed(db_session, username="early1")
+    _bill(db_session, user, checking, card)
+    assert _charged(db_session, user) == Decimal("0")
+    _pending(db_session, card, date(2026, 10, 2), "15.47")   # tax on top of the modelled amount
+    assert _charged(db_session, user) == Decimal("15.00")
+
+
+def test_posted_charge_before_due_date_counts_the_bill_as_charged(db_session):
+    user, checking, card = _seed(db_session, username="early2")
+    _bill(db_session, user, checking, card)
+    _txn(db_session, card, date(2026, 10, 2), "15.47", merchant="ACME STREAM")
+    db_session.flush()
+    assert _charged(db_session, user) == Decimal("15.00")
+
+
+def test_unrelated_merchant_does_not_settle_the_bill(db_session):
+    user, checking, card = _seed(db_session, username="early3")
+    _bill(db_session, user, checking, card)
+    _pending(db_session, card, date(2026, 10, 2), "15.00", merchant="CORNER CAFE")
+    assert _charged(db_session, user) == Decimal("0")
+
+
+def test_amount_far_from_the_bill_does_not_settle_it(db_session):
+    user, checking, card = _seed(db_session, username="early4")
+    _bill(db_session, user, checking, card)
+    _pending(db_session, card, date(2026, 10, 2), "45.00")
+    assert _charged(db_session, user) == Decimal("0")
+
+
+def test_charge_more_than_a_week_early_does_not_settle_it(db_session):
+    user, checking, card = _seed(db_session, username="early5")
+    _bill(db_session, user, checking, card, day=12)
+    _pending(db_session, card, date(2026, 10, 2), "15.00")   # 10 days before the 12th
+    assert _charged(db_session, user) == Decimal("0")
+
+
+def test_charge_on_another_card_does_not_settle_it(db_session):
+    user, checking, card = _seed(db_session, username="early6")
+    _bill(db_session, user, checking, card)
+    other = models.CreditCard(
+        user_id=user.id, name="Other Card", credit_limit=Decimal("1000.00"),
+        statement_day=10, due_day=5,
+    )
+    db_session.add(other)
+    db_session.flush()
+    _pending(db_session, other, date(2026, 10, 2), "15.00")
+    assert _charged(db_session, user) == Decimal("0")
+
+
+def test_weekly_bill_is_never_settled_early(db_session):
+    user, checking, card = _seed(db_session, username="early7")
+    item = _bill(db_session, user, checking, card, freq=models.RecurringFrequency.weekly)
+    bills = [CardBill(item.id, card.id, item.name, DUE, Decimal("15.00"))]
+    _pending(db_session, card, date(2026, 10, 2), "15.00")
+    assert early_charged_card_bills(db_session, user.id, bills, AS_OF) == set()
+
+
+def test_one_charge_settles_one_bill(db_session):
+    user, checking, card = _seed(db_session, username="early8")
+    a = _bill(db_session, user, checking, card, name="Acme Stream")
+    b = _bill(db_session, user, checking, card, name="Acme Stream Plus", day=9)
+    bills = [
+        CardBill(a.id, card.id, a.name, DUE, Decimal("15.00")),
+        CardBill(b.id, card.id, b.name, date(2026, 10, 9), Decimal("15.00")),
+    ]
+    _pending(db_session, card, date(2026, 10, 2), "15.00")
+    assert len(early_charged_card_bills(db_session, user.id, bills, AS_OF)) == 1
+
+
+def test_charge_linked_to_another_bill_does_not_settle_this_one(db_session):
+    user, checking, card = _seed(db_session, username="early9")
+    item = _bill(db_session, user, checking, card)
+    other = _bill(db_session, user, checking, card, name="Acme Music", day=20)
+    db_session.add(models.CreditCardTransaction(
+        card_id=card.id, user_id=user.id, date=date(2026, 10, 2), amount=Decimal("15.00"),
+        merchant="ACME STREAM", recurring_item_id=other.id,
+        source=models.CardTransactionSource.bank_sync,
+    ))
+    db_session.flush()
+    bills = [CardBill(item.id, card.id, item.name, DUE, Decimal("15.00"))]
+    assert early_charged_card_bills(db_session, user.id, bills, AS_OF) == set()
+
+
+def test_scenario_proposal_is_never_settled(db_session):
+    user, checking, card = _seed(db_session, username="early10")
+    _pending(db_session, card, date(2026, 10, 2), "15.00")
+    bills = [CardBill(-1, card.id, "Acme Stream", DUE, Decimal("15.00"))]
+    assert early_charged_card_bills(db_session, user.id, bills, AS_OF) == set()
+
+
+def test_left_to_spend_counts_an_early_pending_bill_once(db_session):
+    """Leftover holds the bill; card pending holds the real charge; the
+    add-back nets the bill out, so only the real charge is left."""
+    user, checking, card = _seed(db_session, username="early11")
+    _bill(db_session, user, checking, card)
+    _pending(db_session, card, date(2026, 10, 2), "15.47")
+    card.pending_charges = Decimal("15.47")
+    snap = _snap(db_session, user, checking, AS_OF)
+    assert snap.left_to_spend == snap.leftover + Decimal("15.00") - Decimal("15.47")
+
+
+def test_cycle_estimate_does_not_add_a_bill_already_pending(db_session):
+    """Forecast tab path: the pending charge is inside `carried`, so the bill
+    is not added again as a subscription still to post before the close."""
+    user, checking, card = _seed(db_session, username="early12")
+    card.next_payment_date = None
+    _bill(db_session, user, checking, card)
+    db_session.commit()
+
+    def subs():
+        payments = card_payments(
+            db_session, user, checking, AS_OF, date(2026, 12, 31),
+            include_unbilled_card_bills=True, today=AS_OF,
+        )
+        return sum(
+            (Decimal(str(p.basis["subscriptions_before_close"])) for p in payments
+             if p.card_id == card.id and p.basis and p.basis.get("kind") == "cycle_estimate"),
+            Decimal("0"),
+        )
+
+    assert subs() == Decimal("15.00")
+    _pending(db_session, card, date(2026, 10, 2), "15.47")
+    db_session.commit()
+    assert subs() == Decimal("0")
