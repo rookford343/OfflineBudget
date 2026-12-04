@@ -90,6 +90,21 @@ export default function Spending() {
     enabled: !!start && !!end,
   });
 
+  const singleSource = sourceKey !== "all";
+  const sourceName: string = sourceKey.startsWith("account-")
+    ? (checkingAccounts.find((a: any) => a.id === selectedAccountId)?.name ?? "Selected source")
+    : sourceKey.startsWith("card-")
+      ? (cards.find((c: any) => c.id === selectedCardId)?.name ?? "Selected source")
+      : "";
+
+  // Unfiltered overview, only needed for the share-of-all framing when a single
+  // source is selected. Same key as the "all" query, so the cache is reused.
+  const { data: allOverview } = useQuery({
+    queryKey: ["spending-overview", start, end, undefined, undefined],
+    queryFn: () => spendingApi.byCategory(start, end),
+    enabled: !!start && !!end && singleSource,
+  });
+
   const { data: monthly = [] } = useQuery({
     queryKey: ["spending-monthly", start, end, selectedAccountId, selectedCardId],
     queryFn: () => spendingApi.monthly(start, end, selectedAccountId, selectedCardId),
@@ -441,7 +456,7 @@ export default function Spending() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-gray-900 dark:text-[#c4ccd8] flex items-center gap-1.5">Spending <button onClick={() => setShowHelp(true)} className="text-gray-400 hover:text-indigo-500 font-normal"><HelpCircle size={15} /></button></h2>
-          <p className="text-sm text-gray-500 dark:text-[#8f99a8]">Across checking + all credit cards</p>
+          <p className="text-sm text-gray-500 dark:text-[#8f99a8]">{singleSource ? `${sourceName} only` : "Across checking + all credit cards"}</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <select className="input w-auto" value={sourceKey} onChange={e => { setSourceKey(e.target.value); setCatFilter(null); }}>
@@ -543,9 +558,33 @@ export default function Spending() {
             const fixedBySource = sourceMap(overview.fixed_by_source);
             const totalBySource = sourceMap(overview.total_by_source);
 
+            // Budgets are per category, not per source, so a single source has no
+            // budget of its own. Comparing it to the household budget would mislead,
+            // so a selected source is framed as its share of all-source spending.
+            const allDisc = parseFloat(allOverview?.discretionary_actual ?? "0");
+            const allTotal = parseFloat(allOverview?.total_actual ?? "0");
+            const shareLoading = singleSource && !allOverview;
+            const sharePct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
+            const discShare = sharePct(disc, allDisc);
+            const totalShare = sharePct(parseFloat(overview.total_actual ?? "0"), allTotal);
+            const pctText = (p: number) => `${p.toLocaleString("en-US", { maximumFractionDigits: 0 })}%`;
+
             return (
               <div className="space-y-4">
-                {discBudget > 0 && (
+                {singleSource && (shareLoading || allDisc > 0) && (
+                  <div className="card bg-gradient-to-br from-indigo-50 to-slate-50 border-indigo-100 dark:from-indigo-950/40 dark:to-slate-900/40 dark:border-indigo-900/50">
+                    <p className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Discretionary on {sourceName}</p>
+                    <p className="text-3xl font-bold tabular-nums text-indigo-600 dark:text-indigo-300">{fmt(disc)}</p>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                      {shareLoading ? "…" : `${pctText(discShare)} of all discretionary spending (${fmt(allDisc)})`}
+                    </p>
+                    <div className="mt-3 h-2.5 bg-white/70 dark:bg-black/30 rounded-full overflow-hidden">
+                      <div className="h-full rounded-full bg-indigo-500"
+                        style={{ width: `${shareLoading ? 0 : Math.min(100, discShare)}%` }} />
+                    </div>
+                  </div>
+                )}
+                {!singleSource && discBudget > 0 && (
                   <div className={`card ${over
                     ? "bg-gradient-to-br from-red-50 to-orange-50 border-red-100 dark:from-red-950/40 dark:to-orange-950/30 dark:border-red-900/50"
                     : "bg-gradient-to-br from-emerald-50 to-teal-50 border-emerald-100 dark:from-emerald-950/40 dark:to-teal-950/30 dark:border-emerald-900/50"}`}>
@@ -582,7 +621,11 @@ export default function Spending() {
                   <div className="stat-card">
                     <span className="stat-label">Total Spent</span>
                     <span className="stat-value text-gray-900 dark:text-[#c4ccd8]">{fmt(overview.total_actual)}</span>
-                    <span className="text-xs text-gray-400">of {fmt(overview.total_budgeted)} budgeted</span>
+                    <span className="text-xs text-gray-400">
+                      {singleSource
+                        ? (shareLoading ? "…" : `${pctText(totalShare)} of all spending (${fmt(allTotal)})`)
+                        : `of ${fmt(overview.total_budgeted)} budgeted`}
+                    </span>
                     {sourceSplitLabel(totalBySource, parseFloat(overview.total_actual)) && (
                       <span className="text-xs text-gray-400 dark:text-[#8f99a8] mt-0.5">{sourceSplitLabel(totalBySource, parseFloat(overview.total_actual))}</span>
                     )}
