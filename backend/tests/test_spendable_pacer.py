@@ -1,5 +1,5 @@
 import pytest
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from backend.services.spendable_pacer import week_bounds, weeks_remaining_in_month
 
@@ -728,3 +728,67 @@ def test_an_overridden_card_bill_nets_at_its_entered_amount(db_session):
     db_session.commit()
 
     assert discretionary_spend_in_range(db_session, user.id, date(2026, 8, 1), date(2026, 8, 7)) == Decimal("40.00")
+
+
+# A card bill whose real charge posted before the bill's date (v19). The
+# pacer's card spend holds the posted row, so the bill nets it out at the
+# charge's date, in whichever pacer range the charge falls in, and only once.
+# Aug 9 2026 is a Sunday: the pacer week is Aug 9-15, the previous one Aug 2-8.
+
+def _early_bill(db, user, checking, day=12):
+    card, item = _card_and_bill(db, user, checking, "15.00",
+                                frequency=models.RecurringFrequency.monthly, day_of_month=day,
+                                start_date=date(2026, 1, 1))
+    item.name = "Acme Stream"
+    db.flush()
+    return card, item
+
+
+def test_an_early_posted_bill_nets_out_in_the_week_of_its_charge(db_session):
+    """Bill Aug 12, charge Aug 9 (3 days early), both in the week Aug 9-15,
+    looked at on Aug 10. Without the early rule the bill's date is still ahead,
+    so the charge counts as discretionary and only the coffee should."""
+    user, checking = _make_user_and_checking(db_session)
+    card, _ = _early_bill(db_session, user, checking)
+    _charge(db_session, user, card, 9, "15.00", "ACME STREAM")
+    _charge(db_session, user, card, 10, "7.00", "Coffee Cart")
+    db_session.commit()
+
+    assert discretionary_spend_in_range(db_session, user.id, date(2026, 8, 9), date(2026, 8, 10)) == Decimal("7.00")
+    # Past the bill's date nothing changes: the bill is still netted once.
+    assert discretionary_spend_in_range(db_session, user.id, date(2026, 8, 9), date(2026, 8, 15)) == Decimal("7.00")
+
+
+def test_an_early_posted_bill_charged_last_week_is_not_netted_twice(db_session):
+    """Bill Aug 11 (this week), charge Aug 8 (last week). The bill nets out of
+    last week's range, where the charge sits; this week's range holds no
+    charge for it, so this week's other spend must not be reduced by it."""
+    user, checking = _make_user_and_checking(db_session)
+    card, _ = _early_bill(db_session, user, checking, day=11)
+    _charge(db_session, user, card, 5, "20.00", "Hardware Store")
+    _charge(db_session, user, card, 8, "15.00", "ACME STREAM")
+    _charge(db_session, user, card, 10, "7.00", "Coffee Cart")
+    db_session.commit()
+
+    prior = discretionary_spend_in_range(db_session, user.id, date(2026, 8, 1), date(2026, 8, 8))
+    this_week = discretionary_spend_in_range(db_session, user.id, date(2026, 8, 9), date(2026, 8, 10))
+    assert prior == Decimal("20.00")
+    assert this_week == Decimal("7.00")
+    # The two ranges together equal the whole stretch: one subtraction.
+    assert discretionary_spend_in_range(db_session, user.id, date(2026, 8, 1), date(2026, 8, 10)) == Decimal("27.00")
+
+
+def test_an_early_pending_only_charge_does_not_net_in_the_pacer(db_session):
+    """The pacer's spend holds posted rows only. A pending-only early charge
+    has nothing to net against, so the bill waits for its date and must not
+    eat into other spend."""
+    user, checking = _make_user_and_checking(db_session)
+    card, _ = _early_bill(db_session, user, checking)
+    db_session.add(models.CardPendingTransaction(
+        user_id=user.id, card_id=card.id, external_id="p1", date=date(2026, 8, 9),
+        amount=Decimal("15.00"), merchant="ACME STREAM", synced_at=datetime(2026, 8, 10, 7, 0),
+    ))
+    _charge(db_session, user, card, 10, "40.00", "Pharmacy")
+    db_session.commit()
+
+    assert discretionary_spend_in_range(db_session, user.id, date(2026, 8, 9), date(2026, 8, 10)) == Decimal("40.00")

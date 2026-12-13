@@ -17,6 +17,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from sqlalchemy.orm import Session
 from backend import models
+from backend.services.card_bill_early_charge import CardBill, early_charged_card_bills
 from backend.services.month_base import build_month_base, card_bill_occurrences
 
 
@@ -72,11 +73,18 @@ def _recurring_card_charges_in_range(db: Session, user_id: int, start: date, end
     bill Leftover already subtracted never also counts as discretionary card
     spend.
 
-    The add-back here is still date-only: a bill counts on its due day, and
-    it does not use v18's early-settled bills (a bill whose real charge
-    already hit its card before its date; see card_bill_early_charge), so in
-    the few days before such a bill's date the pacer can still treat the
-    card spend as discretionary.
+    A bill whose real charge posted to its card before the bill's date
+    (v19; see card_bill_early_charge) counts at the charge's date, not its
+    own: the pacer's card spend already holds that posted row, so the bill
+    nets it out in the range the charge falls in. A bill is in [start, end]
+    when it is charged by `end` and was not already charged by the day before
+    `start`, where "charged by d" means dated on or before d, or early-settled
+    as of d. So a bill dated this week with its charge 3 days earlier in the
+    same week nets out from the charge's day on, and one whose charge landed
+    last week nets out of last week's range and is not subtracted again from
+    this one. Only posted charges count here (`include_pending=False`): the
+    pacer's spend holds no pending rows, so a pending-only charge has
+    nothing to net against and the bill waits for its date.
 
     Walks every month the range touches, so it still works when a calendar
     week straddles a month boundary. Like card_bills_charged, a bill counts
@@ -95,10 +103,14 @@ def _recurring_card_charges_in_range(db: Session, user_id: int, start: date, end
     year, month = start.year, start.month
     while (year, month) <= (end.year, end.month):
         base = build_month_base(db, user, year, month)
-        total += sum(
-            (o.amount for o in card_bill_occurrences(base) if start <= o.date <= end),
-            Decimal("0"),
-        )
+        bills = card_bill_occurrences(base)
+        card_bills = [CardBill(o.recurring_item_id, o.card_id, o.name, o.date, o.amount) for o in bills]
+        charged_by_end = early_charged_card_bills(db, user_id, card_bills, end, include_pending=False)
+        charged_before = early_charged_card_bills(db, user_id, card_bills, start - timedelta(days=1), include_pending=False)
+        for o in bills:
+            key = (o.recurring_item_id, o.date)
+            if (o.date <= end or key in charged_by_end) and not (o.date < start or key in charged_before):
+                total += o.amount
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return total
 

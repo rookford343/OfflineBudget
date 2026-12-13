@@ -105,13 +105,25 @@ def _candidates(bills: list[CardBill], as_of: date) -> list[CardBill]:
 
 def early_charged_card_bills(
     db: Session, user_id: int, bills: list[CardBill], as_of: date,
+    *, include_pending: bool = True,
 ) -> set[tuple[int, date]]:
     """(recurring_item_id, due) for each bill in `bills` dated after `as_of`
     whose real charge has already appeared on its card. See the module
-    docstring for the evidence rules."""
+    docstring for the evidence rules. `include_pending=False` accepts posted
+    charges only, for a caller (the weekly pacer) whose spend figure holds
+    posted card rows and not the pending feed."""
+    return set(early_charge_dates(db, user_id, bills, as_of, include_pending=include_pending))
+
+
+def early_charge_dates(
+    db: Session, user_id: int, bills: list[CardBill], as_of: date,
+    *, include_pending: bool = True,
+) -> dict[tuple[int, date], date]:
+    """`early_charged_card_bills` with the date each settling charge arrived,
+    for a caller that shows it (the Upcoming Bills list)."""
     candidates = _candidates(bills, as_of)
     if not candidates:
-        return set()
+        return {}
 
     item_ids = {b.recurring_item_id for b in candidates}
     frequencies = dict(
@@ -122,7 +134,7 @@ def early_charged_card_bills(
     )
     candidates = [b for b in candidates if frequencies.get(b.recurring_item_id) in _EARLY_FREQUENCIES]
     if not candidates:
-        return set()
+        return {}
 
     card_ids = {b.card_id for b in candidates}
     earliest = min(b.due for b in candidates) - timedelta(days=EARLY_CHARGE_DAYS)
@@ -140,7 +152,7 @@ def early_charged_card_bills(
         models.CardPendingTransaction.date >= earliest,
         models.CardPendingTransaction.date <= as_of,
         models.CardPendingTransaction.amount > 0,
-    ).all()
+    ).all() if include_pending else []
     charges = [
         _Charge(("posted", t.id), t.card_id, t.date, Decimal(str(t.amount)), t.merchant or "", t.recurring_item_id)
         for t in posted
@@ -153,7 +165,7 @@ def early_charged_card_bills(
 
     lo, hi = _AMOUNT_RATIO
     used: set[tuple[str, int]] = set()
-    out: set[tuple[int, date]] = set()
+    out: dict[tuple[int, date], date] = {}
     for bill in sorted(candidates, key=lambda b: (b.due, b.recurring_item_id)):
         window_start = bill.due - timedelta(days=EARLY_CHARGE_DAYS)
         for charge in charges:
@@ -167,6 +179,6 @@ def early_charged_card_bills(
             elif not (_name_evidence(charge.merchant, bill.name) and lo <= charge.amount / bill.amount <= hi):
                 continue
             used.add(charge.key)
-            out.add((bill.recurring_item_id, bill.due))
+            out[(bill.recurring_item_id, bill.due)] = charge.on
             break
     return out

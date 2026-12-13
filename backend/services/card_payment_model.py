@@ -326,6 +326,24 @@ def card_payment_plan(
         # understated the very next payoff. `carried` below already computes
         # the right number in both cases (it's current_balance minus
         # whatever's already been billed); only the guard was too narrow.
+        def _early_charged_for_card() -> set[tuple[int, date]]:
+            """This card's bills dated in the next EARLY_CHARGE_DAYS whose real
+            charge is already on it. Looked at in full, not only up to the
+            statement close: a bill after the close with its charge before it
+            has that charge in `carried` (this cycle's payoff), so the
+            subscription walks must not project the bill into the next cycle
+            as well."""
+            return early_charged_card_bills(
+                db, user_id,
+                [
+                    CardBill(item.id, card.id, item.name, d, _month_base_amount(db, user, item, d, month_amounts))
+                    for item in card_items_by_card.get(card.id, [])
+                    for d in (today + timedelta(days=n) for n in range(1, EARLY_CHARGE_DAYS + 1))
+                    if _fires_on(item, d)
+                ],
+                today,
+            )
+
         if (
             next_payment is not None
             and card.current_balance is not None
@@ -401,18 +419,7 @@ def card_payment_plan(
             # or posted) is inside `carried`; adding it again as a subscription
             # still to post counted it twice until its date (v18; see
             # services/card_bill_early_charge.py). Both walks skip it.
-            early_window_end = min(next_close, today + timedelta(days=EARLY_CHARGE_DAYS))
-            early_charged = early_charged_card_bills(
-                db, user_id,
-                [
-                    CardBill(item.id, card.id, item.name, d, _month_base_amount(db, user, item, d, month_amounts))
-                    for item in card_items_by_card.get(card.id, [])
-                    for d in (today + timedelta(days=n)
-                              for n in range(1, (early_window_end - today).days + 1))
-                    if _fires_on(item, d)
-                ],
-                today,
-            )
+            early_charged = _early_charged_for_card()
             cursor = today + timedelta(days=1)
             while cursor <= next_close:
                 for item in card_items_by_card.get(card.id, []):
@@ -668,9 +675,17 @@ def card_payment_plan(
                     and is_card_bill_in_month(item, charge_date)
                 )
 
+            # A bill already pending or posted on this card (v19) is not
+            # added again; this includes one dated after the card's statement
+            # close, which would otherwise be projected into the next cycle.
+            early_charged = _early_charged_for_card()
+
+            def _skip(item, charge_date: date) -> bool:
+                return (item.id, charge_date) in early_charged or _subtracted_elsewhere(item, charge_date)
+
             by_payoff: dict[date, Decimal] = {}
             for charge_date, amount in _card_subscription_charges(
-                card_items_by_card.get(card.id, []), start, end, skip=_subtracted_elsewhere,
+                card_items_by_card.get(card.id, []), start, end, skip=_skip,
             ).items():
                 payoff = _card_payoff_date_for_charge(card, charge_date)
                 by_payoff[payoff] = by_payoff.get(payoff, Decimal("0")) + amount

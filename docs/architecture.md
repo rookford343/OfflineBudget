@@ -201,7 +201,8 @@ window, with the Spending page's `account_id` (checking side) and `card_id` (car
 filters; `spend_totals` for `by_category`, `spend` and `income`. A balance-only card (no
 transaction feed) has no rows and contributes nothing. Callers layer their own exclusions on
 spend verdicts, never a second rule: the pacer drops recurring bills, the Groceries/Savings
-lines and verified planned transfers. `filter_real_spend` (spending_helpers) keeps spend and
+lines and verified planned transfers; a card bill whose posted charge arrived before its date nets out
+at the charge's date (`card_bill_early_charge`, v19). `filter_real_spend` (spending_helpers) keeps spend and
 income rows for list views; `/spending/available-to-spend` reads it through `services/available_to_spend.py`.
 
 Savings-type budget lines: their actual is money moved into savings, not spending.
@@ -398,3 +399,4 @@ Hand-bumped alongside `CALC_VERSION`. One line per version, newest last.
 - v16: a one-off charged to a card no longer lowers the savings forecast; card bills are paid from checking only
 - v17: Safety Margin now looks through the payment date of the card statement you are spending into, not just the end of next month, and its per-day figure spreads over the days until that statement closes
 - v18: a card bill whose real charge already showed up on its card (pending or posted, up to 7 days early) counts as charged now: Safety Margin, Left to Spend and the Forecast tab's card estimate no longer count it a second time until its date, and an unlinked charge settles a bill by name only on a word that is not a billing platform (an Apple or Amazon charge no longer settles an unrelated Apple or Amazon bill), with the bill's entered statement amount used for the amount match
+- v19: a card bill whose real charge posted to its card up to 7 days early now nets out of the weekly Spendable pacer's card spend at the charge's date instead of counting as discretionary until the bill's date; the subscription fallback and the next cycle's subscription projection no longer add a bill already pending or posted on its card, including one dated after the statement close

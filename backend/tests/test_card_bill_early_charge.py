@@ -236,3 +236,63 @@ def test_cycle_estimate_early_match_uses_the_entered_statement_amount(db_session
     estimates = [p for p in payments if p.card_id == card.id and p.basis and p.basis.get("kind") == "cycle_estimate"]
     assert estimates, "fixture no longer reaches the cycle-estimate path"
     assert sum((Decimal(str(p.basis["subscriptions_before_close"])) for p in estimates), Decimal("0")) == Decimal("0")
+
+
+# --- v19: the subscription fallback and the next cycle ------------------------
+
+def _flat_payments(db, user, checking, card, today):
+    payments = card_payments(
+        db, user, checking, today, date(2026, 12, 31),
+        include_unbilled_card_bills=True, today=today,
+    )
+    return [p for p in payments if p.card_id == card.id and p.basis and p.basis.get("kind") == "subscription_flat"]
+
+
+def test_subscription_fallback_skips_a_bill_already_pending(db_session):
+    """A card with no balance, statement or manual estimate takes the
+    subscription fallback. The 10/8 bill pays off on 11/25; once its real
+    charge is pending (10/2) it is not added to that payoff again."""
+    user, checking, card = _seed(db_session, username="early18")
+    _bill(db_session, user, checking, card)
+    db_session.commit()
+
+    before = {p.due: p.amount for p in _flat_payments(db_session, user, checking, card, AS_OF)}
+    # Not vacuous: the fallback is what produced a payoff on 11/25.
+    assert before[date(2026, 11, 25)] == Decimal("15.00")
+
+    _pending(db_session, card, date(2026, 10, 2), "15.47")
+    db_session.commit()
+    after = {p.due: p.amount for p in _flat_payments(db_session, user, checking, card, AS_OF)}
+    assert date(2026, 11, 25) not in after
+    assert after[date(2026, 12, 25)] == Decimal("15.00")   # next month's bill is untouched
+
+
+def test_charge_before_the_close_for_a_bill_after_it_is_not_projected_again(db_session):
+    """Close 10/28. The bill is dated 10/30 (after the close) but its real
+    charge is already pending on 10/26, so it sits in this cycle's carried
+    balance. The next cycle's subscription projection must not add it again."""
+    today = date(2026, 10, 27)
+    user, checking, card = _seed(
+        db_session, username="early19", current_balance="100.00", balance_due="50.00", pending="15.00",
+    )
+    _bill(db_session, user, checking, card, day=30)
+    db_session.commit()
+
+    def next_cycle_subs():
+        payments = card_payments(
+            db_session, user, checking, today, date(2026, 12, 31),
+            include_unbilled_card_bills=True, today=today,
+        )
+        assert any(p.card_id == card.id and p.basis and p.basis.get("kind") == "cycle_estimate" for p in payments), \
+            "fixture no longer reaches the cycle-estimate path"
+        return sum(
+            (p.amount for p in payments
+             if p.card_id == card.id and p.basis and p.basis.get("kind") == "subscription_flat"
+             and p.due == date(2026, 12, 25)),
+            Decimal("0"),
+        )
+
+    assert next_cycle_subs() == Decimal("15.00")
+    _pending(db_session, card, date(2026, 10, 26), "15.00")
+    db_session.commit()
+    assert next_cycle_subs() == Decimal("0")
