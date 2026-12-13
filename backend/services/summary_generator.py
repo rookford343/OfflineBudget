@@ -488,6 +488,7 @@ def generate_daily_summary(
                 f"<td style='padding:6px 0;text-align:right;white-space:nowrap'>"
                 f"<b style='color:{'#059669' if is_income else '#dc2626'}'>{'+' if is_income else '−'}{fmt(b.amount)}</b>"
                 + (" <span style='color:#64748b;font-size:10px'>actual</span>" if b.is_actual else "")
+                + (" <span style='color:#64748b;font-size:10px'>charged</span>" if b.charged_early else "")
                 + "</td></tr>"
             )
         )(b.type == models.RecurringType.income)
@@ -788,6 +789,7 @@ def generate_daily_summary(
     upcoming_text = "\n".join(
         f"  {_day_label(b.due_date):<10} {b.name}: {'+' if b.type == models.RecurringType.income else '-'}{fmt(b.amount)}"
         + (" (actual)" if b.is_actual else "")
+        + (" (charged)" if b.charged_early else "")
         for b in upcoming
     ) or "  None in the next 7 days"
     def _card_text_row(c: models.CreditCard) -> str:

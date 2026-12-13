@@ -49,6 +49,20 @@ describe("UpcomingBillsCard", () => {
     for (const leak of ["187", "64.91", "$"]) expect(content).not.toContain(leak);
   });
 
+  test("a bill already charged early is listed with a charged label, not styled as due", () => {
+    const b = [
+      { recurring_item_id: 1, name: "Fake Stream Co", due_date: future(3), amount: "15.00", is_actual: false, charged_early: true, charged_on: future(-1) },
+      { recurring_item_id: 2, name: "Fake Power Co", due_date: future(5), amount: "187.43", is_actual: false, charged_early: false, charged_on: null },
+    ];
+    const html = render(b, true, false);
+    expect(html).toContain("Fake Stream Co");
+    expect(html.match(/charged/g)?.length).toBe(1);
+    const row = (name: string) => html.slice(html.indexOf(name), html.indexOf("</span></div>", html.indexOf(name)));
+    expect(row("Fake Stream Co")).toContain(">charged<");
+    expect(row("Fake Power Co")).not.toContain("charged");
+    expect(row("Fake Stream Co")).not.toContain("text-red-600 tabular");
+  });
+
   test("empty with recurring items says no bills due", () => {
     expect(render([], true, false)).toContain("No bills due in the next 30 days");
   });

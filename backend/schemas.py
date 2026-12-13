@@ -452,6 +452,10 @@ class UpcomingBillOut(BaseModel):
     estimated_amount: Decimal
     is_actual: bool
     card_id: Optional[int] = None
+    # A card bill whose real charge already arrived on its card before its
+    # date: listed, marked charged, and not still due.
+    charged_early: bool = False
+    charged_on: Optional[date] = None
 
 
 class RecurringBreakdownItem(BaseModel):

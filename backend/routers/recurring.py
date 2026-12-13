@@ -507,6 +507,8 @@ def get_upcoming(
             estimated_amount=b.estimated_amount,
             is_actual=b.is_actual,
             card_id=b.card_id,
+            charged_early=b.charged_early,
+            charged_on=b.charged_on,
         )
         for b in bills
     ]

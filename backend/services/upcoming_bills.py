@@ -22,6 +22,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from sqlalchemy.orm import Session
 from backend import models
+from backend.services.card_bill_early_charge import CardBill, early_charge_dates
 from backend.services.pending_amount import amount_on
 
 
@@ -38,6 +39,12 @@ class UpcomingBill:
     is_actual: bool
     card_id: int | None
     type: models.RecurringType
+    # A card bill whose real charge already arrived on its card before its
+    # date (v19; services/card_bill_early_charge). Still listed, but it is
+    # charged, not still due: callers mark it and leave it out of any "still
+    # due" total.
+    charged_early: bool = False
+    charged_on: date | None = None
 
 
 def upcoming_bills(
@@ -104,6 +111,8 @@ def upcoming_bills(
         ).all()
     }
 
+    charged = _early_charges(db, user_id, today, due_with_amount, overrides)
+
     return [
         UpcomingBill(
             recurring_item_id=item.id,
@@ -114,9 +123,25 @@ def upcoming_bills(
             is_actual=(item.id, natural) in overrides,
             card_id=item.card_id,
             type=item.type,
+            charged_early=(item.id, natural) in charged,
+            charged_on=charged.get((item.id, natural)),
         )
         for item, natural, shown, projected in due_with_amount
     ]
+
+
+def _early_charges(db, user_id, today, due_with_amount, overrides) -> dict[tuple[int, date], date]:
+    """(item id, natural due date) -> the date its real charge arrived, for the
+    card-linked expenses in the list whose charge is already on the card."""
+    bills = [
+        CardBill(
+            item.id, item.card_id, item.name, natural,
+            overrides.get((item.id, natural), amount_on(item, natural)),
+        )
+        for item, natural, _shown, _projected in due_with_amount
+        if item.card_id is not None and item.type == models.RecurringType.expense
+    ]
+    return early_charge_dates(db, user_id, bills, today)
 
 
 def _forecast_income(db: Session, user_id: int, start: date, end: date) -> dict[int, tuple[date, Decimal]]:

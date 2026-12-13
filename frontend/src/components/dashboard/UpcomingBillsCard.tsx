@@ -32,8 +32,9 @@ export function UpcomingBillsCard({ bills, hasRecurring, hidden }: { bills: any[
                     </span>
                   </p>
                 </div>
-                <span className="text-sm font-semibold text-red-600 tabular-nums">
+                <span className={`text-sm font-semibold tabular-nums ${r.charged_early ? "text-muted" : "text-red-600"}`}>
                   {maskIfHidden(hidden, fmt(r.amount))}
+                  {r.charged_early && <span className="ml-1 text-[13px] font-normal text-muted align-middle">charged</span>}
                   {r.is_actual && <span className="ml-1 text-[13px] font-normal text-muted align-middle">actual</span>}
                 </span>
               </div>
