@@ -168,6 +168,8 @@ too; before v5 nothing subtracted them. Proposals are not in posted card spendin
 of `charged_so_far` and the pacer's card-bill take-out. Tests: `tests/test_card_payment_model.py`
 (the golden test pins every line the forecast draws for each path).
 
+An early-charged card bill (v18/v19: its real charge is already on its card, its own date still ahead) is added back in Safety Margin only when the walk's low falls on or after the card payment that holds the charge (v20): the cycle estimate's payment, or for a card with no estimate the subscription-fallback payoff for the bill's date (`_unheld_early_charge`, read off the walk's own CC lines). A low before that payment keeps the bill subtracted. Left to Spend keeps its add-back whole: card spending holds the real charge there.
+
 ### 3. Real-spending rule
 `backend/services/real_spend.py`. One verdict per row; every spending and income total
 reads it (Spending page charts, Sankey, Budget overview, weekly digest, monthly email,
@@ -400,3 +402,4 @@ Hand-bumped alongside `CALC_VERSION`. One line per version, newest last.
 - v17: Safety Margin now looks through the payment date of the card statement you are spending into, not just the end of next month, and its per-day figure spreads over the days until that statement closes
 - v18: a card bill whose real charge already showed up on its card (pending or posted, up to 7 days early) counts as charged now: Safety Margin, Left to Spend and the Forecast tab's card estimate no longer count it a second time until its date, and an unlinked charge settles a bill by name only on a word that is not a billing platform (an Apple or Amazon charge no longer settles an unrelated Apple or Amazon bill), with the bill's entered statement amount used for the amount match
 - v19: a card bill whose real charge posted to its card up to 7 days early now nets out of the weekly Spendable pacer's card spend at the charge's date instead of counting as discretionary until the bill's date; the subscription fallback and the next cycle's subscription projection no longer add a bill already pending or posted on its card, including one dated after the statement close; a card with no cycle estimate keeps an early-charged bill in its payoff (nothing else holds the charge), on the Safety Margin walk too
+- v20: Safety Margin adds an early-charged card bill (its real charge already on its card, its own date still ahead) back as charged only once the lowest point falls on or after the card payment that holds that charge; a low before that payment keeps the bill subtracted, so the margin no longer reads high by the bill until its date (Left to Spend is unchanged)

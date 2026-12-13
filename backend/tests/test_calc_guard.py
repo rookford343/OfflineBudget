@@ -84,6 +84,7 @@ PRESENTATIONAL_OR_WRITER = {
     "services/explain.py:replay": "replays an explanation's own rows",
     "services/budget_snapshot.py:leftover_parts": "composes the month model's primitives",
     "services/budget_snapshot.py:compute_budget_snapshot": "composes the shared primitives into Left to Spend",
+    "services/budget_snapshot.py:_unheld_early_charge": "sums early-charged card bills the Safety walk's low has not paid yet, for Safety Margin",
     "services/spendable_pacer.py:_recurring_card_charges_in_range": "sums month-model card bills",
     "services/spendable_pacer.py:discretionary_spend_card": "sums real_spend verdicts the pacer keeps",
     "services/spendable_pacer.py:discretionary_spend_checking": "sums real_spend verdicts the pacer keeps",

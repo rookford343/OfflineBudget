@@ -30,6 +30,13 @@ from backend.services.spending_helpers import category_totals_for_range, merchan
 from backend.services.statement_reconcile import statement_stale_reason
 
 
+class EarlyChargedBill(NamedTuple):
+    """A card bill dated after as_of whose real charge is already on its card."""
+    card_id: int
+    due: date
+    amount: Decimal
+
+
 class LeftoverParts(NamedTuple):
     income: Decimal           # includes ss_boost
     expenses: Decimal
@@ -48,6 +55,11 @@ class LeftoverParts(NamedTuple):
     # subtracted: all of them, and those dated on/before as_of.
     card_bills_total: Decimal = Decimal("0")
     card_bills_charged: Decimal = Decimal("0")
+    # The part of card_bills_charged that is early-charged (dated after as_of,
+    # real charge already on the card), itemised so Safety Margin can decide
+    # per bill whether the walk's low already holds it. Left to Spend takes
+    # card_bills_charged whole: card spending holds the real charge there.
+    early_charged_bills: tuple[EarlyChargedBill, ...] = ()
 
 
 def leftover_parts(
@@ -95,6 +107,10 @@ def leftover_parts(
              if o.date <= as_of or (o.recurring_item_id, o.date) in early_charged),
             Decimal("0"),
         ),
+        early_charged_bills=tuple(
+            EarlyChargedBill(o.card_id, o.date, o.amount)
+            for o in card_bills if (o.recurring_item_id, o.date) in early_charged
+        ),
         income=base.income_total, expenses=base.expense_total,
         savings_budget=base.savings_budget, committed_savings=base.committed_savings,
         groceries_budget=base.groceries_budget, leftover=base.left_over,
@@ -102,6 +118,61 @@ def leftover_parts(
         one_off_out=base.one_off_out_total, one_off_in=base.one_off_in_total,
         one_offs_on_card=on_card,
     )
+
+
+def _unheld_early_charge(
+    early_bills: tuple[EarlyChargedBill, ...], active_cards: list, days: list,
+    as_of: date, low_date: date | None,
+) -> Decimal:
+    """The early-charged card bills the Safety walk's low does NOT yet hold.
+
+    An early-charged bill's real charge sits on its card, and the Safety walk
+    pays it with that card's payoff: the cycle estimate's payment when the
+    card has one (the charge is in its `carried`), otherwise the
+    subscription-fallback payoff for the bill's date. A low dated before that
+    payoff does not contain the money, so the bill stays subtracted (Safety
+    Margin must not read high by it until the bill's date); a low on or after
+    it does, and the bill is added back as charged (v20). Read off the walk's
+    own payment lines, so a payment the walk suppressed or never projected
+    holds nothing (the bill stays subtracted, the conservative reading). A
+    card name shared by two active cards cannot be told apart, so it holds
+    nothing either. With no low date there is nothing to compare: the
+    add-back stays whole.
+
+    Left to Spend's add-back is a different metric and is NOT changed: card
+    spending already holds the real charge there."""
+    if low_date is None or not early_bills:
+        return Decimal("0")
+    names = [c.name for c in active_cards]
+    id_by_name = {c.name: c.id for c in active_cards if names.count(c.name) == 1}
+    cycle_due: dict[int, date] = {}
+    flat_dues: set[tuple[int, date]] = set()
+    for day in days:
+        if day.date < as_of:
+            continue
+        for t in day.transactions:
+            if not (t.name.startswith("CC Payment: ") or t.name.startswith("CC Estimate: ")):
+                continue
+            card_id = id_by_name.get(t.name.split(": ", 1)[1])
+            basis = t.basis or {}
+            if card_id is None:
+                continue
+            if basis.get("kind") == "cycle_estimate" and basis.get("statement_date") is not None:
+                cycle_due.setdefault(card_id, day.date)
+            elif basis.get("kind") == "subscription_flat":
+                flat_dues.add((card_id, day.date))
+    cards_by_id = {c.id: c for c in active_cards}
+    unheld = Decimal("0")
+    for bill in early_bills:
+        holding = cycle_due.get(bill.card_id)
+        if holding is None:
+            card = cards_by_id.get(bill.card_id)
+            fallback = _card_payoff_date_for_charge(card, bill.due) if card is not None else None
+            if fallback is not None and (bill.card_id, fallback) in flat_dues:
+                holding = fallback
+        if holding is None or low_date < holding:
+            unheld += bill.amount
+    return unheld
 
 
 def leftover_children(parts: LeftoverParts) -> list[ExplainChild]:
@@ -849,7 +920,15 @@ def compute_budget_snapshot(
     #      sheet here, not behind it, and this is expected to stay a
     #      permanent (small, ~$410/paycheck) divergence until the user updates
     #      the sheet formula to match.
-    safety_margin = safety_low - cc_budget_total + charged_so_far
+    #
+    # v20: an early-charged card bill (real charge already on its card, bill
+    # dated after as_of) is added back only when the low is on/after the payoff
+    # that holds the charge in this walk; before it the money has not left
+    # checking yet and the bill must stay subtracted (see _unheld_early_charge).
+    safety_charged = charged_so_far - _unheld_early_charge(
+        parts.early_charged_bills, active_cards, lookahead_window.days, as_of, safety_low_date,
+    )
+    safety_margin = safety_low - cc_budget_total + safety_charged
 
     safety_margin_weekly, days_remaining = _weekly_allowance(safety_margin, as_of)
 
@@ -1046,7 +1125,7 @@ def compute_budget_snapshot(
                    informational_children=safety_cc_line_children)
             .subtract("This month's card bills", cc_budget_total,
                       note="Every recurring subscription charged to a card this month")
-            .add("Card bills already charged", charged_so_far,
+            .add("Card bills already charged", safety_charged,
                  note="Already posted, so already inside the projected balance")
             .build(safety_margin),
         "safety_margin_week": weekly_explanation(
