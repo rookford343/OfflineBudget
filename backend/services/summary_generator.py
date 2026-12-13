@@ -484,9 +484,9 @@ def generate_daily_summary(
         (
             lambda is_income: (
                 f"<tr><td style='padding:6px 12px 6px 0;color:#64748b;font-size:12px;white-space:nowrap;vertical-align:top'>{_day_label(b.due_date)}</td>"
-                f"<td style='padding:6px 12px 6px 0;color:#0f172a'>{b.name}</td>"
+                f"<td style='padding:6px 12px 6px 0;color:#0f172a'>{html_lib.escape(b.name)}</td>"
                 f"<td style='padding:6px 0;text-align:right;white-space:nowrap'>"
-                f"<b style='color:{'#059669' if is_income else '#dc2626'}'>{'+' if is_income else '−'}{fmt(b.amount)}</b>"
+                f"<b style='color:{'#64748b' if b.charged_early else '#059669' if is_income else '#dc2626'}'>{'+' if is_income else '−'}{fmt(b.amount)}</b>"
                 + (" <span style='color:#64748b;font-size:10px'>actual</span>" if b.is_actual else "")
                 + (" <span style='color:#64748b;font-size:10px'>charged</span>" if b.charged_early else "")
                 + "</td></tr>"

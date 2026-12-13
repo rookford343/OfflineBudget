@@ -84,7 +84,10 @@ def _recurring_card_charges_in_range(db: Session, user_id: int, start: date, end
     last week nets out of last week's range and is not subtracted again from
     this one. Only posted charges count here (`include_pending=False`): the
     pacer's spend holds no pending rows, so a pending-only charge has
-    nothing to net against and the bill waits for its date.
+    nothing to net against and the bill waits for its date. The netting is
+    month-scoped, like Left to Spend: a charge late in one month for a bill
+    dated early the next month is not netted (the bill is read from its own
+    month), and waits for its date.
 
     Walks every month the range touches, so it still works when a calendar
     week straddles a month boundary. Like card_bills_charged, a bill counts

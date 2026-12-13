@@ -675,13 +675,21 @@ def card_payment_plan(
                     and is_card_bill_in_month(item, charge_date)
                 )
 
-            # A bill already pending or posted on this card (v19) is not
-            # added again; this includes one dated after the card's statement
-            # close, which would otherwise be projected into the next cycle.
+            # A bill already pending or posted on this card (v19) is inside
+            # the cycle estimate's `carried` (pending, or balance_due when
+            # before the close), so it is not added again -- this includes
+            # one dated after the card's statement close, which would
+            # otherwise be projected into the next cycle. On a card with NO
+            # cycle estimate (derived_due is None) nothing else holds that
+            # charge, so it stays here, on both walks: the Safety Margin
+            # counts such a bill as charged (card_bills_charged) and no
+            # longer subtracts it itself, so dropping it would lose the money.
             early_charged = _early_charged_for_card()
 
             def _skip(item, charge_date: date) -> bool:
-                return (item.id, charge_date) in early_charged or _subtracted_elsewhere(item, charge_date)
+                if (item.id, charge_date) in early_charged:
+                    return derived_due is not None
+                return _subtracted_elsewhere(item, charge_date)
 
             by_payoff: dict[date, Decimal] = {}
             for charge_date, amount in _card_subscription_charges(

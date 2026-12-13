@@ -1,5 +1,5 @@
 import pytest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from backend import models
 import backend.services.summary_generator as summary_generator_module
@@ -120,3 +120,50 @@ def test_due_in_days_matches_due_date(db_session, monkeypatch, today, due_day, s
     for text in not_shown:
         assert text not in html
 
+
+
+def _upcoming_bill(db, user, account, name, *, card=None, days_ahead=2):
+    due = date.today() + timedelta(days=days_ahead)
+    db.add(models.RecurringItem(
+        user_id=user.id, account_id=account.id, card_id=card.id if card else None, name=name,
+        amount=Decimal("15.00"), type=models.RecurringType.expense,
+        frequency=models.RecurringFrequency.monthly, day_of_month=due.day,
+        start_date=date(2026, 1, 1),
+    ))
+    db.commit()
+
+
+def test_upcoming_bill_name_is_html_escaped(db_session):
+    """A bill's name is user text; it must not reach the email as markup."""
+    user, account = _user_with_checking(db_session, "escuser")
+    _upcoming_bill(db_session, user, account, "<script>alert(1)</script>")
+
+    html, _ = generate_daily_summary(db_session, user)
+
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+
+
+def test_early_charged_bill_amount_is_muted_not_red(db_session):
+    """A bill whose charge already showed up on its card is not money still to
+    leave: its amount renders muted (like the dashboard), an ordinary bill red."""
+    user, account = _user_with_checking(db_session, "muteuser")
+    card = models.CreditCard(
+        user_id=user.id, name="Visa", credit_limit=Decimal("10000.00"), statement_day=28, due_day=25,
+        current_balance=Decimal("0.00"), balance_due=Decimal("0.00"),
+    )
+    db_session.add(card)
+    db_session.flush()
+    _upcoming_bill(db_session, user, account, "Acme Stream", card=card)
+    _upcoming_bill(db_session, user, account, "Plain Power", days_ahead=3)
+    db_session.add(models.CardPendingTransaction(
+        user_id=user.id, card_id=card.id, external_id="p1", date=date.today() - timedelta(days=1),
+        amount=Decimal("15.00"), merchant="ACME STREAM", synced_at=datetime.utcnow(),
+    ))
+    db_session.commit()
+
+    html, _ = generate_daily_summary(db_session, user)
+
+    acme = html[html.index("Acme Stream"):html.index("Plain Power")]
+    assert "color:#64748b'>−$15.00" in acme and "charged" in acme
+    assert "color:#dc2626'>−$15.00" in html[html.index("Plain Power"):]

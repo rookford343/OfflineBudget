@@ -13,6 +13,8 @@ All names and amounts are invented; the repo is public.
 from datetime import date, datetime
 from decimal import Decimal
 
+import pytest
+
 from backend import models
 from backend.services.budget_snapshot import leftover_parts
 from backend.services.card_bill_early_charge import CardBill, early_charged_card_bills
@@ -248,10 +250,11 @@ def _flat_payments(db, user, checking, card, today):
     return [p for p in payments if p.card_id == card.id and p.basis and p.basis.get("kind") == "subscription_flat"]
 
 
-def test_subscription_fallback_skips_a_bill_already_pending(db_session):
+def test_subscription_fallback_keeps_an_early_charged_bill_with_no_cycle_estimate(db_session):
     """A card with no balance, statement or manual estimate takes the
-    subscription fallback. The 10/8 bill pays off on 11/25; once its real
-    charge is pending (10/2) it is not added to that payoff again."""
+    subscription fallback and has no cycle estimate, so nothing else holds an
+    early charge: the 10/8 bill keeps its 11/25 payoff once its real charge is
+    pending (10/2), or the money would drop out of the checking forecast."""
     user, checking, card = _seed(db_session, username="early18")
     _bill(db_session, user, checking, card)
     db_session.commit()
@@ -263,8 +266,67 @@ def test_subscription_fallback_skips_a_bill_already_pending(db_session):
     _pending(db_session, card, date(2026, 10, 2), "15.47")
     db_session.commit()
     after = {p.due: p.amount for p in _flat_payments(db_session, user, checking, card, AS_OF)}
-    assert date(2026, 11, 25) not in after
-    assert after[date(2026, 12, 25)] == Decimal("15.00")   # next month's bill is untouched
+    assert after == before
+
+
+def test_fallback_keeps_an_early_charged_bill_when_no_next_payment_date(db_session):
+    """Same, for a card with a balance but no next_payment_date (still no
+    cycle estimate): the early charge is not inside any other payoff."""
+    user, checking, card = _seed(db_session, username="early18c", current_balance="100.00")
+    card.next_payment_date = None
+    _bill(db_session, user, checking, card)
+    db_session.commit()
+
+    def total():
+        payments = card_payments(
+            db_session, user, checking, AS_OF, date(2026, 12, 31),
+            include_unbilled_card_bills=True, today=AS_OF,
+        )
+        assert not any(p.basis and p.basis.get("kind") == "cycle_estimate" for p in payments if p.card_id == card.id)
+        return sum((p.amount for p in payments if p.card_id == card.id), Decimal("0"))
+
+    before = total()
+    assert before > 0
+    _pending(db_session, card, date(2026, 10, 2), "15.00")
+    db_session.commit()
+    assert total() == before
+
+
+@pytest.fixture
+def pinned_today(monkeypatch):
+    """The real forecast walk reads date.today(); pin it to AS_OF."""
+    class _FixedDate(date):
+        @classmethod
+        def today(cls):
+            return AS_OF
+    monkeypatch.setattr("backend.services.forecast_engine.date", _FixedDate)
+
+
+def _real_safety_margin(db, user, checking):
+    from backend.services.budget_snapshot import compute_budget_snapshot
+    db.commit()
+    return compute_budget_snapshot(db, user, checking.id, as_of=AS_OF).safety_margin
+
+
+def test_safety_margin_counts_an_early_charged_bill_once_on_a_no_estimate_card(db_session, pinned_today):
+    """No cycle estimate: the early-charged bill stays in the walk, and the
+    Safety Margin's own subtraction nets out, so the figure is the same as
+    before the charge showed up (the bill counted exactly once)."""
+    user, checking, card = _seed(db_session, username="early20")
+    _bill(db_session, user, checking, card)
+    before = _real_safety_margin(db_session, user, checking)
+    _pending(db_session, card, date(2026, 10, 2), "15.00")
+    assert _real_safety_margin(db_session, user, checking) == before
+
+
+def test_safety_margin_counts_an_early_charged_bill_once_on_a_cycle_estimate_card(db_session, pinned_today):
+    """Cycle estimate: the early charge is inside `carried`; the bill is not
+    added again, and the figure is unchanged by the charge showing up."""
+    user, checking, card = _seed(db_session, username="early21", current_balance="100.00")
+    _bill(db_session, user, checking, card)
+    before = _real_safety_margin(db_session, user, checking)
+    _pending(db_session, card, date(2026, 10, 2), "15.00")
+    assert _real_safety_margin(db_session, user, checking) == before
 
 
 def test_charge_before_the_close_for_a_bill_after_it_is_not_projected_again(db_session):
