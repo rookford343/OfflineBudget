@@ -67,6 +67,23 @@ class SimpleFinTransaction:
     pending: bool = False
 
 
+def _describe_http_error(exc: httpx.HTTPError) -> str:
+    """Human label for an httpx failure that never includes the exception text.
+
+    httpx embeds the full request URL in its messages, and a SimpleFIN access
+    or claim URL carries its credential as userinfo -- so only the status code
+    or the exception class name may leave this module.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if code >= 500:
+            return f"SimpleFIN server error, will retry next sync (HTTP {code})"
+        if code in (401, 402, 403):
+            return f"access was refused, reconnect may be needed (HTTP {code})"
+        return f"unexpected response (HTTP {code})"
+    return type(exc).__name__
+
+
 def claim_setup_token(setup_token: str, timeout: float = 15.0) -> str:
     """Exchange a one-time SimpleFIN setup token for a permanent access URL.
 
@@ -83,7 +100,7 @@ def claim_setup_token(setup_token: str, timeout: float = 15.0) -> str:
         resp = httpx.post(claim_url, timeout=timeout)
         resp.raise_for_status()
     except httpx.HTTPError as exc:
-        raise SimpleFinError(f"Failed to claim setup token: {exc}") from exc
+        raise SimpleFinError(f"Failed to claim setup token: {_describe_http_error(exc)}") from exc
 
     access_url = resp.text.strip()
     if not access_url.startswith("http"):
@@ -173,7 +190,7 @@ def _get(access_url: str, params: dict, timeout: float) -> dict:
         resp = httpx.get(f"{_simplefin_url(access_url)}/accounts", params=params, timeout=timeout)
         resp.raise_for_status()
     except httpx.HTTPError as exc:
-        raise SimpleFinError(f"SimpleFIN request failed: {exc}") from exc
+        raise SimpleFinError(f"SimpleFIN request failed: {_describe_http_error(exc)}") from exc
     try:
         return resp.json()
     except ValueError as exc:

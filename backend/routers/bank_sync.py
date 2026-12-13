@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from backend import models, schemas
 from backend.dependencies import get_db, get_current_user
+from backend.services.redact import redact_secrets
 from backend.services.crypto import assert_encryption_configured, decrypt, encrypt, EncryptionNotConfigured
 from backend.services.simplefin_client import claim_setup_token, fetch_accounts, SimpleFinError
 from backend.services.bank_sync_service import sync_connection
@@ -55,7 +56,7 @@ def _plaid_http_error(exc: PlaidError) -> HTTPException:
         return HTTPException(status_code=400, detail=exc.message)
     if isinstance(exc, PlaidNotReady):
         return HTTPException(status_code=409, detail=exc.message)
-    return HTTPException(status_code=422, detail=str(exc))
+    return HTTPException(status_code=422, detail=redact_secrets(str(exc)))
 
 
 def _plaid_account_out(account: PlaidAccount) -> schemas.BankConnectionAccountOut:
@@ -109,7 +110,7 @@ def connect(
     try:
         access_url = claim_setup_token(body.setup_token)
     except SimpleFinError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=redact_secrets(str(exc)))
 
     encrypted = encrypt(access_url)
 
@@ -121,7 +122,7 @@ def connect(
     try:
         accounts = fetch_accounts(access_url)
     except SimpleFinError as exc:
-        raise HTTPException(status_code=422, detail=f"Connected, but failed to list accounts: {exc}")
+        raise HTTPException(status_code=422, detail=f"Connected, but failed to list accounts: {redact_secrets(str(exc))}")
 
     return schemas.BankConnectionConnectResponse(
         connection_id=connection.id,
@@ -190,7 +191,7 @@ def plaid_exchange(
     try:
         accounts = get_plaid_accounts(access_token)
     except PlaidError as exc:
-        raise HTTPException(status_code=422, detail=f"Connected, but failed to list accounts: {exc}")
+        raise HTTPException(status_code=422, detail=f"Connected, but failed to list accounts: {redact_secrets(str(exc))}")
 
     return schemas.BankConnectionConnectResponse(
         connection_id=connection.id,
@@ -280,7 +281,7 @@ def list_connection_accounts(
     try:
         accounts = fetch_accounts(access_url)
     except SimpleFinError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=redact_secrets(str(exc)))
     return [
         schemas.BankConnectionAccountOut(
             simplefin_account_id=a.id, name=a.name, org_name=a.org_name,

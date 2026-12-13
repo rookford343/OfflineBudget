@@ -11,6 +11,7 @@ from backend.config import settings
 from backend.database import create_tables, upgrade_schema, upgrade_categories, migrate_cushions, SessionLocal
 from backend.middleware import AuditMiddleware
 from backend.web import SecurityHeadersMiddleware, mount_frontend
+from backend.services.redact import redact_secrets
 from backend.services.job_locks import _bank_sync_lock, _daily_summary_lock
 from backend.routers import (
     accounts, auth, budget, categories, credit_cards,
@@ -250,7 +251,7 @@ def _send_daily_summaries_locked() -> None:
                         logger.exception("Daily summary: email snapshot failed for %s", user.username)
                         db.rollback()
             except Exception as exc:
-                logger.error("Summary failed for %s: %s", user.username, exc)
+                logger.error("Summary failed for %s: %s", user.username, redact_secrets(str(exc)))
                 last_error = f"{user.username}: {exc}"
         # A per-user exception is caught above and never propagates, so
         # "the function returned" cannot itself signal success -- a bad SMTP
@@ -347,7 +348,7 @@ def _run_bank_sync_locked() -> None:
         else:
             scheduler_state.record_success(db, "bank_sync")
     except Exception as exc:
-        logger.error("Bank sync job failed: %s", exc)
+        logger.error("Bank sync job failed: %s", redact_secrets(str(exc)))
         scheduler_state.record_failure(db, "bank_sync", str(exc))
     finally:
         db.close()

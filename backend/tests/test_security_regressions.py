@@ -62,6 +62,11 @@ now refuses or neutralizes it.
   - home CA name constraints: the private CA is pathlen:0 and name-constrained to the
     app's hostnames, so a certificate for any other domain signed by it fails
     openssl verify (tests in test_run_scripts.py).
+  - simplefin credentials in errors: an httpx failure (HTTP 500, 403, connect error)
+    on a fetch or on the setup-token claim raises a SimpleFinError whose text carries
+    no URL userinfo, and sync_connection stores/logs none of it in last_error; the
+    daily email and the connections API redact a credentialed URL already in a legacy
+    last_error row; redact_secrets strips credentialed/SimpleFIN URLs and long tokens.
   - cross-references in test_run_scripts.py: production serves HTTPS only
     (test_production__*), production binds loopback only by default
     (test_production__default__binds_loopback_only), dev binds loopback with the scheduler off
@@ -1222,3 +1227,177 @@ def test_recurring_owner_id__other_users_household_member__is_404(db_session):
     assert db_session.query(models.RecurringItem).count() == rows
     db_session.refresh(own_item)
     assert own_item.owner_id is None
+
+
+# ── SimpleFIN credentials never leave in error text ──────────────────────────
+# The access URL's userinfo IS the bank-data credential, and httpx puts the full
+# request URL in its exception text. Invented credentials/hosts only.
+
+import httpx
+
+from backend.services.redact import redact_secrets
+
+_FAKE_ACCESS_URL = "https://fakeuser:fakepass123@beta-bridge.simplefin.org/simplefin"
+_FAKE_SECRETS = ("fakeuser", "fakepass123", "@")
+
+
+def _assert_no_secret(text):
+    for secret in _FAKE_SECRETS:
+        assert secret not in text, f"{secret!r} leaked in {text!r}"
+
+
+def _status_transport(code):
+    return httpx.MockTransport(lambda request: httpx.Response(code, request=request))
+
+
+def _fetch_with_transport(handler):
+    real_get = httpx.get
+
+    def fake_get(url, **kwargs):
+        with httpx.Client(transport=handler) as client:
+            return client.get(url, **kwargs)
+    return patch("backend.services.simplefin_client.httpx.get", side_effect=fake_get), real_get
+
+
+@pytest.mark.parametrize("code", [500, 503, 403, 404])
+def test_simplefin_fetch__http_error__message_has_no_credentials(code):
+    patcher, _ = _fetch_with_transport(_status_transport(code))
+    with patcher, pytest.raises(SimpleFinError) as err:
+        simplefin_client.fetch_accounts(_FAKE_ACCESS_URL)
+    _assert_no_secret(str(err.value))
+    assert f"HTTP {code}" in str(err.value)
+
+
+def test_simplefin_fetch__connect_error__message_has_no_credentials():
+    def boom(request):
+        raise httpx.ConnectError(f"cannot connect to {request.url}", request=request)
+    patcher, _ = _fetch_with_transport(httpx.MockTransport(boom))
+    with patcher, pytest.raises(SimpleFinError) as err:
+        simplefin_client.fetch_accounts(_FAKE_ACCESS_URL)
+    _assert_no_secret(str(err.value))
+    assert "ConnectError" in str(err.value)
+
+
+@pytest.mark.parametrize("code", [500, 403])
+def test_simplefin_claim__http_error__message_has_no_credentials(code):
+    import base64
+    claim = "https://fakeuser:fakepass123@beta-bridge.simplefin.org/simplefin/claim/FAKECLAIM"
+    token = base64.b64encode(claim.encode()).decode()
+
+    def fake_post(url, **kwargs):
+        with httpx.Client(transport=_status_transport(code)) as client:
+            return client.post(url, **kwargs)
+    with patch("backend.services.simplefin_client.httpx.post", side_effect=fake_post), \
+         pytest.raises(SimpleFinError) as err:
+        claim_setup_token(token)
+    _assert_no_secret(str(err.value))
+    assert "FAKECLAIM" not in str(err.value)
+
+
+def test_simplefin_claim__connect_error__message_has_no_credentials():
+    import base64
+    claim = "https://fakeuser:fakepass123@beta-bridge.simplefin.org/simplefin/claim/FAKECLAIM"
+    token = base64.b64encode(claim.encode()).decode()
+    exc = httpx.ConnectTimeout(f"timed out talking to {claim}")
+    with patch("backend.services.simplefin_client.httpx.post", side_effect=exc), \
+         pytest.raises(SimpleFinError) as err:
+        claim_setup_token(token)
+    _assert_no_secret(str(err.value))
+    assert "ConnectTimeout" in str(err.value)
+
+
+def _simplefin_error_connection(db, last_error=None):
+    user = models.User(username="redactuser", hashed_password="x", display_name="the user")
+    db.add(user)
+    db.flush()
+    account = models.Account(user_id=user.id, name="Checking", type=models.AccountType.checking,
+                             current_balance=Decimal("100.00"))
+    db.add(account)
+    db.flush()
+    connection = models.BankConnection(user_id=user.id, access_url_encrypted="ciphertext")
+    db.add(connection)
+    db.flush()
+    db.add(models.BankConnectionAccountLink(
+        connection_id=connection.id, simplefin_account_id="acc-1",
+        simplefin_account_name="Checking", local_account_id=account.id,
+    ))
+    if last_error is not None:
+        connection.last_error = last_error
+        connection.status = models.BankConnectionStatus.error
+    db.commit()
+    return user, connection
+
+
+def test_sync_connection__error_text_with_credentialed_url__is_not_stored_or_logged(db_session, caplog):
+    from backend.services.bank_sync_service import sync_connection
+    _, connection = _simplefin_error_connection(db_session)
+    leaky = RuntimeError(f"Server error '500' for url '{_FAKE_ACCESS_URL}/accounts?account=x'")
+    with caplog.at_level(logging.DEBUG), \
+         patch("backend.services.bank_sync_service.decrypt", return_value=_FAKE_ACCESS_URL), \
+         patch("backend.services.bank_sync_service.fetch_transactions", side_effect=leaky):
+        sync_connection(db_session, connection)
+    db_session.refresh(connection)
+    assert connection.status == models.BankConnectionStatus.error
+    assert connection.last_error
+    _assert_no_secret(connection.last_error)
+    _assert_no_secret(caplog.text)
+
+
+def test_sync_connection__decrypt_failure_with_credentialed_url__is_not_stored(db_session, caplog):
+    from backend.services.bank_sync_service import sync_connection
+    _, connection = _simplefin_error_connection(db_session)
+    with caplog.at_level(logging.DEBUG), \
+         patch("backend.services.bank_sync_service.decrypt", side_effect=ValueError(f"bad {_FAKE_ACCESS_URL}")):
+        sync_connection(db_session, connection)
+    db_session.refresh(connection)
+    _assert_no_secret(connection.last_error)
+    _assert_no_secret(caplog.text)
+
+
+def test_summary__legacy_last_error_with_credentialed_url__is_redacted(db_session):
+    """A credential stored in last_error before the fix is never emailed again."""
+    from backend.services.summary_generator import generate_daily_summary
+    user, connection = _simplefin_error_connection(
+        db_session, last_error=f"SimpleFIN request failed: Server error '500' for url '{_FAKE_ACCESS_URL}/accounts'",
+    )
+    html_body, text_body = generate_daily_summary(db_session, user)
+    assert "failing:" in html_body + text_body
+    for body in (html_body, text_body):  # the HTML has CSS @media, so check the credential itself
+        assert "fakeuser" not in body and "fakepass123" not in body and "simplefin.org" not in body
+
+
+def test_connections_api__legacy_last_error_with_credentialed_url__is_redacted(db_session):
+    from backend import schemas
+    _, connection = _simplefin_error_connection(
+        db_session, last_error=f"failed for url '{_FAKE_ACCESS_URL}/accounts'",
+    )
+    out = schemas.BankConnectionStatusOut.model_validate(connection)
+    _assert_no_secret(out.model_dump_json())
+
+
+def test_scheduler_failure_record__credentialed_url__is_redacted(db_session):
+    from backend.services import scheduler_state
+    scheduler_state.record_failure(db_session, "bank_sync", f"1: failed for url '{_FAKE_ACCESS_URL}'")
+    run = db_session.query(models.SchedulerRun).filter_by(job_name="bank_sync").one()
+    _assert_no_secret(run.last_error)
+
+
+@pytest.mark.parametrize("text, forbidden", [
+    (f"Server error for url '{_FAKE_ACCESS_URL}/accounts'", ["fakeuser", "fakepass123", "@"]),
+    ("connect to https://u:p@example.test/x failed", ["u:p", "@"]),
+    ("see https://bridge.simplefin.org/simplefin/claim/abc", ["simplefin.org"]),
+    ("dangling https://onlyuser@ here", ["onlyuser"]),
+    ("token " + "a1b2c3d4" * 6 + " leaked", ["a1b2c3d4a1b2"]),
+    ("key " + "A" * 20 + "-" + "b" * 20 + "_" + "9" * 5, ["AAAAAAAAAAAAAAAAAAAA"]),
+])
+def test_redact_secrets__strips_credentials(text, forbidden):
+    out = redact_secrets(text)
+    for bad in forbidden:
+        assert bad not in out
+
+
+def test_redact_secrets__keeps_ordinary_text():
+    msg = "SimpleFIN server error, will retry next sync (HTTP 500)"
+    assert redact_secrets(msg) == msg
+    assert redact_secrets("see https://example.test/docs") == "see https://example.test/docs"
+    assert redact_secrets("") == ""

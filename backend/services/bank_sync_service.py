@@ -12,6 +12,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from backend import models, schemas
 from backend.services.crypto import decrypt
+from backend.services.redact import redact_secrets
 from backend.services.metric_history import record_for_users
 from backend.services.planned_auto_settle import settle_after_sync
 from backend.services.csv_parser import ParsedRow
@@ -99,10 +100,10 @@ def sync_connection(
     except Exception as exc:  # noqa: BLE001 -- any decrypt failure isolates this connection only
         logger.error(
             "Bank sync failed to decrypt access token for connection %s: %s",
-            connection.id, exc,
+            connection.id, redact_secrets(str(exc)),
         )
         db.rollback()
-        connection.last_error = str(exc)
+        connection.last_error = redact_secrets(str(exc))
         connection.status = models.BankConnectionStatus.error
         connection.last_synced_at = datetime.utcnow()
         db.commit()
@@ -131,10 +132,10 @@ def sync_connection(
             # stop the other links on this connection from syncing.
             logger.error(
                 "Bank sync failed for connection %s account %s: %s",
-                connection.id, link.simplefin_account_id, exc,
+                connection.id, link.simplefin_account_id, redact_secrets(str(exc)),
             )
             db.rollback()
-            connection.last_error = str(exc)
+            connection.last_error = redact_secrets(str(exc))
 
     # Any link succeeding brings the connection back to active (last_error is
     # still preserved for visibility even on a partial failure). Only a
@@ -470,7 +471,7 @@ def sync_all(db: Session, *, cards_only: bool = False, providers: set[str] | Non
             # sync_all from attempting every other connection.
             logger.error(
                 "Bank sync job failed entirely for connection %s: %s",
-                connection.id, exc,
+                connection.id, redact_secrets(str(exc)),
             )
             db.rollback()
     # Once every provider is done, so a user with both a SimpleFIN and a

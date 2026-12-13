@@ -31,6 +31,7 @@ from backend.services.bank_sync_service import (
 )
 from backend.services.card_matching import match_payment_card
 from backend.services.crypto import decrypt
+from backend.services.redact import redact_secrets
 from backend.services.csv_parser import ParsedRow
 from backend.services.cutover_match import MATCH_DAYS, WINDOW_BEFORE_DAYS, cutover_zone, find_match
 from backend.services.import_service import (
@@ -373,7 +374,7 @@ def _record_error(db: Session, connection: models.BankConnection, exc: Exception
         connection.last_error = RATE_LIMITED_MESSAGE
     elif isinstance(exc, PlaidError):
         connection.status = models.BankConnectionStatus.error
-        connection.last_error = LOGIN_REQUIRED_MESSAGE if exc.code == "ITEM_LOGIN_REQUIRED" else str(exc)
+        connection.last_error = LOGIN_REQUIRED_MESSAGE if exc.code == "ITEM_LOGIN_REQUIRED" else redact_secrets(str(exc))
     else:
         connection.status = models.BankConnectionStatus.error
         connection.last_error = _UNEXPECTED_MESSAGE

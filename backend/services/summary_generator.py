@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from backend import models
+from backend.services.redact import redact_secrets
 from backend.schemas import BankConnectionStatusOut, MonthlySummary, MonthlyDigest, WeeklyDigest, ForecastRisk
 from backend.services.cushion import cushion_for
 from backend.services.forecast_engine import _next_occurrence_on_or_after
@@ -445,7 +446,7 @@ def generate_daily_summary(
         f"<tr><td style='padding:4px 12px 4px 0'>{_connection_label(c)}</td>"
         f"<td style='padding:4px 0'>"
         + (
-            f"failing: {c.last_error}" if c.status == models.BankConnectionStatus.error and c.last_error
+            f"failing: {redact_secrets(c.last_error)}" if c.status == models.BankConnectionStatus.error and c.last_error
             else "sync failing" if c.status == models.BankConnectionStatus.error
             else "no sync in 24+ hours" if c.last_synced_at is None
             else f"last synced {c.last_synced_at.strftime('%b %-d, %-I:%M %p')} UTC"
@@ -834,7 +835,7 @@ def generate_daily_summary(
 
     def _stale_reason(c: models.BankConnection) -> str:
         if c.status == models.BankConnectionStatus.error:
-            return f"failing: {c.last_error}" if c.last_error else "sync failing"
+            return f"failing: {redact_secrets(c.last_error)}" if c.last_error else "sync failing"
         if c.last_synced_at is None:
             return "no sync in 24+ hours"
         return f"last synced {c.last_synced_at.strftime('%b %-d, %-I:%M %p')} UTC"

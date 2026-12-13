@@ -22,6 +22,7 @@ import logging
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from backend import models
+from backend.services.redact import redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def record_success(db: Session, job_name: str) -> None:
 
 def record_failure(db: Session, job_name: str, error: str) -> None:
     # Truncated -- this is a status line for a Settings card, not a log.
-    _write(db, job_name, lambda run: setattr(run, "last_error", error[:500]))
+    _write(db, job_name, lambda run: setattr(run, "last_error", redact_secrets(error)[:500]))
 
 
 def due_for_retry(

@@ -1,9 +1,10 @@
 from datetime import date, date as date_type, datetime
 from decimal import Decimal
 from typing import Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, field_validator, model_validator
 from backend import models
 from backend.services.cushion import DEFAULT_CUSHION
+from backend.services.redact import redact_secrets
 from backend.models import AccountType, CategoryType, RecurringType, ImportFormat, UserRole, RecurringFrequency, RuleField, RulePatternType, RuleAction, BankConnectionStatus, PlannedTransferStatus, VerificationFeature, VerificationFlagStatus, PlannedDirection
 
 
@@ -1344,6 +1345,10 @@ class SchedulerRunOut(BaseModel):
     last_success_at: Optional[datetime] = None
     last_error: Optional[str] = None
 
+    @field_serializer("last_error")
+    def _redact_last_error(self, v: Optional[str]) -> Optional[str]:
+        return redact_secrets(v) if v else v
+
 
 # ── Spending Analysis ─────────────────────────────────────────────────────────
 
@@ -1521,6 +1526,11 @@ class BankConnectionStatusOut(BaseModel):
     status: BankConnectionStatus
     last_synced_at: Optional[datetime]
     last_error: Optional[str]
+
+    @field_serializer("last_error")
+    def _redact_last_error(self, v: Optional[str]) -> Optional[str]:
+        return redact_secrets(v) if v else v
+
     links: list[BankConnectionLinkOut]
     # Read off the ORM row only to derive first_import_done; never sent.
     sync_cursor: Optional[str] = Field(default=None, exclude=True)
