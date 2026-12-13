@@ -152,8 +152,11 @@ def test_left_to_spend_counts_an_early_pending_bill_once(db_session):
 def test_cycle_estimate_does_not_add_a_bill_already_pending(db_session):
     """Forecast tab path: the pending charge is inside `carried`, so the bill
     is not added again as a subscription still to post before the close."""
-    user, checking, card = _seed(db_session, username="early12")
-    card.next_payment_date = None
+    # A statement due 11/25 and a balance above it put the card on the cycle
+    # estimate (close 10/28), where the 10/8 bill is a subscription still to post.
+    user, checking, card = _seed(
+        db_session, username="early12", current_balance="100.00", balance_due="50.00",
+    )
     _bill(db_session, user, checking, card)
     db_session.commit()
 
@@ -162,11 +165,12 @@ def test_cycle_estimate_does_not_add_a_bill_already_pending(db_session):
             db_session, user, checking, AS_OF, date(2026, 12, 31),
             include_unbilled_card_bills=True, today=AS_OF,
         )
-        return sum(
-            (Decimal(str(p.basis["subscriptions_before_close"])) for p in payments
-             if p.card_id == card.id and p.basis and p.basis.get("kind") == "cycle_estimate"),
-            Decimal("0"),
-        )
+        estimates = [
+            p for p in payments
+            if p.card_id == card.id and p.basis and p.basis.get("kind") == "cycle_estimate"
+        ]
+        assert estimates, "fixture no longer reaches the cycle-estimate path"
+        return sum((Decimal(str(p.basis["subscriptions_before_close"])) for p in estimates), Decimal("0"))
 
     assert subs() == Decimal("15.00")
     _pending(db_session, card, date(2026, 10, 2), "15.47")
