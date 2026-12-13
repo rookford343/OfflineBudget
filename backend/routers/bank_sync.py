@@ -341,7 +341,7 @@ def sync_now(
             total_imported += imported
             total_skipped += skipped
             if connection.last_error:
-                errors.append(connection.last_error)
+                errors.append(redact_secrets(connection.last_error))
         settle_after_sync(db, [user.id])
         record_for_users(db, [user.id], "sync")
         return schemas.BankSyncNowResponse(

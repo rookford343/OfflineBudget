@@ -339,7 +339,7 @@ def _run_bank_sync_locked() -> None:
         if plaid_errored:
             logger.warning(
                 "Bank sync: Plaid connections in error (not retried by the sweep): %s",
-                "; ".join(f"{c.id}: {c.last_error}" for c in plaid_errored),
+                "; ".join(f"{c.id}: {redact_secrets(c.last_error or '')}" for c in plaid_errored),
             )
         if errored:
             scheduler_state.record_failure(

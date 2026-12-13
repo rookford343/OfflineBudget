@@ -67,6 +67,14 @@ now refuses or neutralizes it.
     no URL userinfo, and sync_connection stores/logs none of it in last_error; the
     daily email and the connections API redact a credentialed URL already in a legacy
     last_error row; redact_secrets strips credentialed/SimpleFIN URLs and long tokens.
+  - simplefin credential in httpx logs: a fetch with a credentialed access URL sends
+    the credential as a Basic auth header on a userinfo-free URL, and no log record
+    (httpx logs the request URL at INFO) contains it; httpx/httpcore loggers stay at WARNING.
+  - redact_secrets ReDoS: a 1 MB run of scheme characters redacts in well under a second.
+  - legacy last_error with a credentialed URL: the Plaid sweep warning log and the
+    /bank-sync/sync-now errors list redact it.
+  - last_error in the daily email HTML: markup in a stored error (or an account name) is
+    HTML-escaped, never emitted as a tag.
   - cross-references in test_run_scripts.py: production serves HTTPS only
     (test_production__*), production binds loopback only by default
     (test_production__default__binds_loopback_only), dev binds loopback with the scheduler off
@@ -1401,3 +1409,102 @@ def test_redact_secrets__keeps_ordinary_text():
     assert redact_secrets(msg) == msg
     assert redact_secrets("see https://example.test/docs") == "see https://example.test/docs"
     assert redact_secrets("") == ""
+
+
+def _fetch_through_mock_transport():
+    """Run fetch_accounts with a credentialed URL through a recording MockTransport.
+    Returns the requests the transport received."""
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"accounts": []})
+
+    def routed_get(url, **kwargs):
+        kwargs.pop("timeout", None)
+        with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+            return c.get(url, **kwargs)
+
+    with patch.object(simplefin_client.httpx, "get", routed_get):
+        simplefin_client.fetch_accounts(_FAKE_ACCESS_URL)
+    return seen
+
+
+def test_simplefin_fetch__credential_goes_in_auth_header_not_url_or_logs(caplog):
+    import base64
+    assert logging.getLogger("httpx").level == logging.WARNING
+    assert logging.getLogger("httpcore").level == logging.WARNING
+    with caplog.at_level(logging.DEBUG):
+        seen = _fetch_through_mock_transport()
+    assert len(seen) == 1
+    request = seen[0]
+    assert request.url.userinfo == b""
+    assert request.url.host == "beta-bridge.simplefin.org"
+    assert request.headers["authorization"] == "Basic " + base64.b64encode(b"fakeuser:fakepass123").decode()
+    assert "fakepass123" not in caplog.text
+
+
+def test_simplefin_fetch__httpx_info_logging_never_sees_the_credential(caplog):
+    """Even with httpx's own logger forced to INFO, the URL it logs has no userinfo."""
+    httpx_logger = logging.getLogger("httpx")
+    old = httpx_logger.level
+    httpx_logger.setLevel(logging.INFO)
+    try:
+        with caplog.at_level(logging.DEBUG):
+            _fetch_through_mock_transport()
+    finally:
+        httpx_logger.setLevel(old)
+    assert "HTTP Request" in caplog.text  # the line is logged, so the check below means something
+    assert "fakepass123" not in caplog.text and "fakeuser" not in caplog.text
+
+
+def test_redact_secrets__megabyte_of_letters__is_fast():
+    import time
+    start = time.perf_counter()
+    out = redact_secrets("a" * 1_000_000)
+    assert time.perf_counter() - start < 1.0
+    assert len(out) <= 4100
+
+
+def test_plaid_sweep_warning__legacy_last_error_is_redacted(db_session, caplog):
+    from backend import main as main_module
+    _, connection = _simplefin_error_connection(
+        db_session, last_error=f"failed for url '{_FAKE_ACCESS_URL}/accounts'",
+    )
+    connection.provider = "plaid"
+    db_session.commit()
+    with caplog.at_level(logging.DEBUG), patch("backend.database.SessionLocal", lambda: db_session), \
+         patch.object(db_session, "close"), \
+         patch("backend.services.bank_sync_service.sync_all"), \
+         patch("backend.services.transfer_verification.verify_scheduled_transfers"):
+        main_module._run_bank_sync_locked()
+    assert "Plaid connections in error" in caplog.text
+    _assert_no_secret(caplog.text)
+
+
+def test_sync_now__legacy_last_error_is_redacted_in_errors(db_session):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    user, connection = _simplefin_error_connection(
+        db_session, last_error=f"failed for url '{_FAKE_ACCESS_URL}/accounts'",
+    )
+    app = FastAPI()
+    app.include_router(bank_sync_router_module.router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: user
+    with patch("backend.routers.bank_sync.sync_connection", return_value=(0, 0)):
+        resp = TestClient(app).post("/bank-sync/sync-now")
+    assert resp.status_code == 200
+    assert resp.json()["errors"]
+    _assert_no_secret(resp.text)
+
+
+def test_summary__last_error_markup__is_html_escaped(db_session):
+    from backend.services.summary_generator import generate_daily_summary
+    user, _ = _simplefin_error_connection(
+        db_session, last_error="boom <script>alert(1)</script> & more",
+    )
+    html_body, _text = generate_daily_summary(db_session, user)
+    assert "<script>alert(1)</script>" not in html_body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_body
+    assert "&amp;amp;" not in html_body  # not double-escaped

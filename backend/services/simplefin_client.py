@@ -6,12 +6,20 @@ positive = credit/income, negative = debit/charge. No sign flip needed.
 from __future__ import annotations
 import base64
 import binascii
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import httpx
+
+# httpx logs every request line (`HTTP Request: GET <full url>`) at INFO, and
+# the access URL carries the credential as userinfo. Requests below pass the
+# credential as `auth=` instead, so the URL httpx sees has none; these levels
+# are belt-and-braces against any future call that forgets.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class SimpleFinError(Exception):
@@ -36,6 +44,16 @@ def _simplefin_url(url: str) -> str:
         raise SimpleFinError("That isn't a SimpleFIN Bridge URL. Paste the setup token from SimpleFIN Bridge.")
     userinfo = parsed.netloc.rsplit("@", 1)[0] + "@" if "@" in parsed.netloc else ""
     return urlunsplit(("https", userinfo + host, parsed.path, parsed.query, ""))
+
+
+def _split_credentials(url: str) -> tuple[str, tuple[str, str] | None]:
+    """(`url` without userinfo, (user, password) or None) for httpx's `auth=`."""
+    parsed = urlsplit(url)
+    auth = None
+    if parsed.username is not None:
+        auth = (unquote(parsed.username), unquote(parsed.password or ""))
+    clean = urlunsplit((parsed.scheme, parsed.netloc.rsplit("@", 1)[-1], parsed.path, parsed.query, ""))
+    return clean, auth
 
 
 @dataclass
@@ -95,9 +113,9 @@ def claim_setup_token(setup_token: str, timeout: float = 15.0) -> str:
     except (binascii.Error, UnicodeDecodeError) as exc:
         raise SimpleFinError(f"Invalid setup token: {exc}") from exc
 
-    claim_url = _simplefin_url(claim_url)
+    claim_url, auth = _split_credentials(_simplefin_url(claim_url))
     try:
-        resp = httpx.post(claim_url, timeout=timeout)
+        resp = httpx.post(claim_url, timeout=timeout, **({"auth": auth} if auth else {}))
         resp.raise_for_status()
     except httpx.HTTPError as exc:
         raise SimpleFinError(f"Failed to claim setup token: {_describe_http_error(exc)}") from exc
@@ -187,7 +205,8 @@ def fetch_transactions(
 
 def _get(access_url: str, params: dict, timeout: float) -> dict:
     try:
-        resp = httpx.get(f"{_simplefin_url(access_url)}/accounts", params=params, timeout=timeout)
+        base_url, auth = _split_credentials(_simplefin_url(access_url))
+        resp = httpx.get(f"{base_url}/accounts", params=params, timeout=timeout, **({"auth": auth} if auth else {}))
         resp.raise_for_status()
     except httpx.HTTPError as exc:
         raise SimpleFinError(f"SimpleFIN request failed: {_describe_http_error(exc)}") from exc

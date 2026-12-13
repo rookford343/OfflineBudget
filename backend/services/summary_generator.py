@@ -443,10 +443,10 @@ def generate_daily_summary(
         return ", ".join(names) if names else f"Bank connection #{c.id}"
 
     stale_rows = "".join(
-        f"<tr><td style='padding:4px 12px 4px 0'>{_connection_label(c)}</td>"
+        f"<tr><td style='padding:4px 12px 4px 0'>{html_lib.escape(_connection_label(c))}</td>"
         f"<td style='padding:4px 0'>"
         + (
-            f"failing: {redact_secrets(c.last_error)}" if c.status == models.BankConnectionStatus.error and c.last_error
+            f"failing: {html_lib.escape(redact_secrets(c.last_error))}" if c.status == models.BankConnectionStatus.error and c.last_error
             else "sync failing" if c.status == models.BankConnectionStatus.error
             else "no sync in 24+ hours" if c.last_synced_at is None
             else f"last synced {c.last_synced_at.strftime('%b %-d, %-I:%M %p')} UTC"
