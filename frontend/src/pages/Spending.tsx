@@ -567,7 +567,7 @@ export default function Spending() {
             const sharePct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
             const discShare = sharePct(disc, allDisc);
             const totalShare = sharePct(parseFloat(overview.total_actual ?? "0"), allTotal);
-            const pctText = (p: number) => `${p.toLocaleString("en-US", { maximumFractionDigits: 0 })}%`;
+            const pctText = (p: number) => `${Math.min(100, Math.max(0, p)).toLocaleString("en-US", { maximumFractionDigits: 0 })}%`;
 
             return (
               <div className="space-y-4">
