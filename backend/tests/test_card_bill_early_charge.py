@@ -176,3 +176,63 @@ def test_cycle_estimate_does_not_add_a_bill_already_pending(db_session):
     _pending(db_session, card, date(2026, 10, 2), "15.47")
     db_session.commit()
     assert subs() == Decimal("0")
+
+
+# --- aggregator names are not evidence on their own -------------------------
+
+def test_aggregator_word_alone_does_not_settle_by_name(db_session):
+    """"APPLE.COM/BILL" shares only "apple" with "Apple TV+": any Apple
+    subscription would look the same, so name alone must not settle it."""
+    user, checking, card = _seed(db_session, username="early13")
+    _bill(db_session, user, checking, card, name="Apple TV+", amount="15.00")
+    _pending(db_session, card, date(2026, 10, 2), "15.00", merchant="APPLE.COM/BILL")
+    assert _charged(db_session, user) == Decimal("0")
+
+
+def test_named_merchant_still_settles_by_name(db_session):
+    user, checking, card = _seed(db_session, username="early14")
+    _bill(db_session, user, checking, card, name="Acme Stream", amount="15.00")
+    _pending(db_session, card, date(2026, 10, 2), "15.00", merchant="ACME STREAM")
+    assert _charged(db_session, user) == Decimal("15.00")
+
+
+def test_aggregator_plus_real_word_settles_by_name(db_session):
+    user, checking, card = _seed(db_session, username="early15")
+    _bill(db_session, user, checking, card, name="Amazon Prime", amount="15.00")
+    _pending(db_session, card, date(2026, 10, 2), "15.00", merchant="AMAZON PRIME MEMBERSHIP")
+    assert _charged(db_session, user) == Decimal("15.00")
+
+
+def test_aggregator_charge_linked_by_the_importer_still_settles(db_session):
+    user, checking, card = _seed(db_session, username="early16")
+    item = _bill(db_session, user, checking, card, name="Apple TV+", amount="15.00")
+    _txn(db_session, card, date(2026, 10, 2), "15.00", merchant="APPLE.COM/BILL")
+    txn = db_session.query(models.CreditCardTransaction).one()
+    txn.recurring_item_id = item.id
+    db_session.flush()
+    assert _charged(db_session, user) == Decimal("15.00")
+
+
+# --- the cycle estimate matches on the same (entered) amount as Leftover ----
+
+def test_cycle_estimate_early_match_uses_the_entered_statement_amount(db_session):
+    """The bill is modelled at one amount but this month's statement amount
+    was entered; Leftover's add-back matches on the entered amount, so the
+    cycle estimate must too, or it adds the bill again on top of the charge."""
+    user, checking, card = _seed(
+        db_session, username="early17", current_balance="100.00", balance_due="50.00",
+    )
+    item = _bill(db_session, user, checking, card, amount="15.00")
+    db_session.add(models.BillAmountOverride(
+        user_id=user.id, recurring_item_id=item.id, due_date=DUE, actual_amount=Decimal("40.00"),
+    ))
+    _pending(db_session, card, date(2026, 10, 2), "41.00")
+    db_session.commit()
+    assert _charged(db_session, user) == Decimal("40.00")   # Leftover side
+    payments = card_payments(
+        db_session, user, checking, AS_OF, date(2026, 12, 31),
+        include_unbilled_card_bills=True, today=AS_OF,
+    )
+    estimates = [p for p in payments if p.card_id == card.id and p.basis and p.basis.get("kind") == "cycle_estimate"]
+    assert estimates, "fixture no longer reaches the cycle-estimate path"
+    assert sum((Decimal(str(p.basis["subscriptions_before_close"])) for p in estimates), Decimal("0")) == Decimal("0")

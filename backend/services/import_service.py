@@ -57,17 +57,22 @@ _MATCH_WINDOW_DAYS = 7
 _AMOUNT_RATIO = (Decimal("0.85"), Decimal("1.15"))
 
 
-def _name_score(txn_desc: str, item_name: str) -> int:
-    """How many meaningful words the description and the bill name share.
+def _shared_name_tokens(txn_desc: str, item_name: str) -> list[str]:
+    """The meaningful description words shared with the bill name.
 
     Generic words don't count, and a word of 4+ letters that starts the other
     counts as shared, so "DUKEENERGY" is evidence for "Duke Electric"."""
     desc = _normalize_for_match(txn_desc) - _GENERIC_MATCH_TOKENS
     name = _normalize_for_match(item_name) - _GENERIC_MATCH_TOKENS
-    return sum(
-        1 for t in desc
+    return [
+        t for t in desc
         if any(t == u or (min(len(t), len(u)) >= 4 and (t.startswith(u) or u.startswith(t))) for u in name)
-    )
+    ]
+
+
+def _name_score(txn_desc: str, item_name: str) -> int:
+    """How many meaningful words the description and the bill name share."""
+    return len(_shared_name_tokens(txn_desc, item_name))
 
 
 def _evidence_tokens(text: str) -> set[str]:

@@ -43,6 +43,7 @@ from backend.services.forecast_engine import (
     _next_occurrence_on_or_after,
     is_card_bill_in_month,
 )
+from backend.services.month_base import build_month_base, card_bill_occurrences
 from backend.services.pending import card_pending, checking_pending_debits
 from backend.services.pending_amount import amount_on
 
@@ -142,6 +143,25 @@ def card_payments(
     ).payments
 
 
+def _month_base_amount(
+    db: Session, user: models.User, item: models.RecurringItem, d: date,
+    cache: dict[tuple[int, int], dict[tuple[int, date], Decimal]],
+) -> Decimal:
+    """`item`'s amount on `d` as the month base (and so Leftover and the card
+    add-back) counts it: an entered statement amount wins. Falls back to
+    `amount_on` when the base has no such occurrence (e.g. a skipped one).
+
+    Used only for the early-charge amount match. The cycle estimate's own sum
+    (`subscriptions_before_close`) still adds `amount_on`, so an entered
+    statement amount can differ between the two for one bill; that gap is
+    left as is."""
+    key = (d.year, d.month)
+    if key not in cache:
+        base = build_month_base(db, user, d.year, d.month)
+        cache[key] = {(o.recurring_item_id, o.date): o.amount for o in card_bill_occurrences(base)}
+    return cache[key].get((item.id, d), amount_on(item, d))
+
+
 def card_payment_plan(
     db: Session, user: models.User, account: models.Account, start: date, end: date, *,
     include_unbilled_card_bills: bool, proposal: ScenarioProposal | None = None,
@@ -156,6 +176,7 @@ def card_payment_plan(
     account_id = account.id
     out: list[CardPayment] = []
     overdue: list[CardPayment] = []
+    month_amounts: dict[tuple[int, int], dict[tuple[int, date], Decimal]] = {}
 
     # Card bills are paid from checking. CreditCard has no payment-account
     # link, so without this guard every payoff and estimate was injected into
@@ -384,7 +405,7 @@ def card_payment_plan(
             early_charged = early_charged_card_bills(
                 db, user_id,
                 [
-                    CardBill(item.id, card.id, item.name, d, amount_on(item, d))
+                    CardBill(item.id, card.id, item.name, d, _month_base_amount(db, user, item, d, month_amounts))
                     for item in card_items_by_card.get(card.id, [])
                     for d in (today + timedelta(days=n)
                               for n in range(1, (early_window_end - today).days + 1))

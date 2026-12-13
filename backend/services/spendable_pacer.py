@@ -72,6 +72,12 @@ def _recurring_card_charges_in_range(db: Session, user_id: int, start: date, end
     bill Leftover already subtracted never also counts as discretionary card
     spend.
 
+    The add-back here is still date-only: a bill counts on its due day, and
+    it does not use v18's early-settled bills (a bill whose real charge
+    already hit its card before its date; see card_bill_early_charge), so in
+    the few days before such a bill's date the pacer can still treat the
+    card spend as discretionary.
+
     Walks every month the range touches, so it still works when a calendar
     week straddles a month boundary. Like card_bills_charged, a bill counts
     on its due day whether or not the real CreditCardTransaction has posted

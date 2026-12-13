@@ -25,11 +25,19 @@ hide a bill that is still coming:
   already counts it);
 - it is a posted charge already linked to this recurring item, or an
   unlinked posted or pending charge whose merchant shares a meaningful word
-  with the bill's name (`import_service._name_score`, the same evidence rule
-  the importer uses) and whose amount is within 15% of the bill's amount
+  with the bill's name (`import_service._shared_name_tokens`, the same
+  evidence rule the importer uses) and whose amount is within 15% of the bill's amount
   (`import_service._AMOUNT_RATIO`, the checking-side bill tolerance: a fixed
   subscription varies by tax, not by tips);
 - each charge settles at most one bill occurrence.
+
+A name match on an aggregator word alone is not evidence: a card charge of
+"APPLE.COM/BILL" shares only "apple" with a bill named "Apple TV+", and the
+same charge could be any of a dozen Apple subscriptions. So for an unlinked
+charge at least one shared word must be a non-aggregator word (`_AGGREGATORS`:
+apple, amazon, google, paypal, square, ...); "ACME STREAM" still settles
+"Acme Stream". A charge the importer already linked to the bill needs no name
+evidence at all.
 
 Only monthly, quarterly and yearly bills qualify: a weekly or biweekly bill's
 previous occurrence sits inside the 7-day lookback, so a charge there cannot
@@ -44,7 +52,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from backend import models
-from backend.services.import_service import _AMOUNT_RATIO, _name_score
+from backend.services.import_service import _AMOUNT_RATIO, _shared_name_tokens
 
 EARLY_CHARGE_DAYS = 7
 
@@ -53,6 +61,17 @@ _EARLY_FREQUENCIES = {
     models.RecurringFrequency.quarterly,
     models.RecurringFrequency.yearly,
 }
+
+
+# Merchant words that name a billing platform, not what is being billed.
+_AGGREGATORS = frozenset({
+    "apple", "amazon", "amzn", "google", "paypal", "sq", "square", "microsoft",
+})
+
+
+def _name_evidence(merchant: str, bill_name: str) -> bool:
+    """True when the merchant shares at least one non-aggregator word with the bill's name."""
+    return any(t not in _AGGREGATORS for t in _shared_name_tokens(merchant, bill_name))
 
 
 @dataclass(frozen=True)
@@ -145,7 +164,7 @@ def early_charged_card_bills(
             if charge.recurring_item_id is not None:
                 if charge.recurring_item_id != bill.recurring_item_id:
                     continue  # the importer linked it to another bill
-            elif not (_name_score(charge.merchant, bill.name) and lo <= charge.amount / bill.amount <= hi):
+            elif not (_name_evidence(charge.merchant, bill.name) and lo <= charge.amount / bill.amount <= hi):
                 continue
             used.add(charge.key)
             out.add((bill.recurring_item_id, bill.due))

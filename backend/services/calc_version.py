@@ -27,5 +27,5 @@ CALC_CHANGELOG: dict[int, str] = {
     15: "the Dashboard's lowest points now include a statement payment that is already locked in, matching the Forecast tab; Safety Margin still leaves it out",
     16: "a one-off charged to a card no longer lowers the savings forecast; card bills are paid from checking only",
     17: "Safety Margin now looks through the payment date of the card statement you are spending into, not just the end of next month, and its per-day figure spreads over the days until that statement closes",
-    18: "a card bill whose real charge already showed up on its card (pending or posted, up to 7 days early) counts as charged now: Safety Margin, Left to Spend and the Forecast tab's card estimate no longer count it a second time until its date",
+    18: "a card bill whose real charge already showed up on its card (pending or posted, up to 7 days early) counts as charged now: Safety Margin, Left to Spend and the Forecast tab's card estimate no longer count it a second time until its date, and an unlinked charge settles a bill by name only on a word that is not a billing platform (an Apple or Amazon charge no longer settles an unrelated Apple or Amazon bill), with the bill's entered statement amount used for the amount match",
 }
