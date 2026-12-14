@@ -729,6 +729,9 @@ class ForecastTransaction(BaseModel):
     # refund happens", 2026-08-14). Estimated payoffs for later cycles are
     # is_cc_payment but NOT locked: they are still in flux.
     is_cc_locked: bool = False
+    # The card a "CC Payment"/"CC Estimate" line pays (its own id, not its
+    # name: two active cards can share a name). None on every other line.
+    card_id: Optional[int] = None
     is_transfer: bool = False
     is_planned_transfer: bool = False
     recurring_item_id: Optional[int] = None

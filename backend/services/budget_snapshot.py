@@ -22,7 +22,7 @@ from backend.services.forecast_engine import (
 )
 from backend.services.card_spending import card_month_spending
 from backend.services.pending import card_pending
-from backend.services.card_bill_early_charge import CardBill, early_charged_card_bills
+from backend.services.card_bill_early_charge import CardBill, EarlyCharge, early_charges
 from backend.services.card_payment_model import CardPayment
 from backend.services.month_base import build_month_base, card_bill_occurrences
 from backend.services.spendable_pacer import compute_weekly_spendable
@@ -31,10 +31,19 @@ from backend.services.statement_reconcile import statement_stale_reason
 
 
 class EarlyChargedBill(NamedTuple):
-    """A card bill dated after as_of whose real charge is already on its card."""
+    """A card bill dated after as_of whose real charge is already on its card.
+    `charged_on` is the date that charge arrived; `in_balance` is whether the
+    card's balance / cycle estimate already holds it (a pending charge always
+    does; a posted one only once the balance was refreshed on or after it, or
+    when it was entered by hand, which raises the balance directly). `posted`
+    is False for a pending charge: it is on no closed statement, so only the
+    next cycle estimate (its `carried`) can hold it (v21)."""
     card_id: int
     due: date
     amount: Decimal
+    charged_on: date | None = None
+    in_balance: bool = True
+    posted: bool = True
 
 
 class LeftoverParts(NamedTuple):
@@ -90,11 +99,25 @@ def leftover_parts(
     # date (pending or posted) is charged now, not on its date: card spending
     # and the card's pending already hold the real charge (v18; see
     # services/card_bill_early_charge.py).
-    early_charged = early_charged_card_bills(
+    early_charge_by_bill = early_charges(
         db, user.id,
         [CardBill(o.recurring_item_id, o.card_id, o.name, o.date, o.amount) for o in card_bills],
         as_of,
     )
+    early_charged = set(early_charge_by_bill)
+    # When each card's balance was last refreshed: a posted early charge dated
+    # after that is not in the card's balance yet (v21).
+    refreshed = dict(
+        db.query(models.CreditCard.id, models.CreditCard.balance_as_of).filter(
+            models.CreditCard.user_id == user.id,
+            models.CreditCard.id.in_({o.card_id for o in card_bills}),
+        ).all()
+    ) if early_charged else {}
+
+    def _in_balance(card_id: int, charge: EarlyCharge) -> bool:
+        stamp = refreshed.get(card_id)
+        # No stamp = no freshness signal: trust the balance, as everywhere else.
+        return (not charge.posted) or charge.manual or stamp is None or charge.on <= stamp.date()
     # The total also holds a scenario's proposed card bills: the safety walk
     # leaves every card bill still to charge this month out of the card
     # payment, so this total is the only place a proposal's bill is
@@ -108,8 +131,11 @@ def leftover_parts(
             Decimal("0"),
         ),
         early_charged_bills=tuple(
-            EarlyChargedBill(o.card_id, o.date, o.amount)
-            for o in card_bills if (o.recurring_item_id, o.date) in early_charged
+            EarlyChargedBill(
+                o.card_id, o.date, o.amount, charge.on, _in_balance(o.card_id, charge), charge.posted,
+            )
+            for o in card_bills
+            if (charge := early_charge_by_bill.get((o.recurring_item_id, o.date))) is not None
         ),
         income=base.income_total, expenses=base.expense_total,
         savings_budget=base.savings_budget, committed_savings=base.committed_savings,
@@ -127,50 +153,65 @@ def _unheld_early_charge(
     """The early-charged card bills the Safety walk's low does NOT yet hold.
 
     An early-charged bill's real charge sits on its card, and the Safety walk
-    pays it with that card's payoff: the cycle estimate's payment when the
-    card has one (the charge is in its `carried`), otherwise the
-    subscription-fallback payoff for the bill's date. A low dated before that
-    payoff does not contain the money, so the bill stays subtracted (Safety
-    Margin must not read high by it until the bill's date); a low on or after
-    it does, and the bill is added back as charged (v20). Read off the walk's
-    own payment lines, so a payment the walk suppressed or never projected
-    holds nothing (the bill stays subtracted, the conservative reading). A
-    card name shared by two active cards cannot be told apart, so it holds
-    nothing either. With no low date there is nothing to compare: the
-    add-back stays whole.
+    pays it with that card's payoff. Which payoff depends on when the charge
+    arrived (v21): a charge before a statement's close is on that statement,
+    so the payoff is `_card_payoff_date_for_charge(charge date)`; a PENDING
+    charge is never on a closed statement (it sits in `card_pending`, which
+    feeds the cycle estimate's `carried`), so it skips this step. When the
+    walk has a locked payoff for the card on that date it is the holder, even
+    though `floor_mask` hides locked payoffs from the low (the closed
+    statement's amount includes the charge). Otherwise the holder is the
+    card's cycle-estimate payment (the charge is in its `carried`), or, for a
+    card with no estimate, the subscription-fallback payoff for the bill's
+    date. A low dated before the holder does not contain the money, so the
+    bill stays subtracted; on or after it, the bill is added back as charged.
+
+    Lines are matched on `ForecastTransaction.card_id`, never the label, so
+    cards that share a name stay separate. A bill with no line (suppressed,
+    never projected, or beyond the lookahead) holds nothing: it stays
+    subtracted, the conservative reading. A bill whose posted charge is dated
+    after the card's last balance refresh (`in_balance` False) is not in the
+    card's balance or its cycle estimate, so it stays subtracted too, unless
+    the card has no estimate and the fallback payoff carries the bill itself.
+    With no low date there is nothing to compare: the add-back stays whole.
 
     Left to Spend's add-back is a different metric and is NOT changed: card
     spending already holds the real charge there."""
     if low_date is None or not early_bills:
         return Decimal("0")
-    names = [c.name for c in active_cards]
-    id_by_name = {c.name: c.id for c in active_cards if names.count(c.name) == 1}
     cycle_due: dict[int, date] = {}
+    locked_dues: set[tuple[int, date]] = set()
     flat_dues: set[tuple[int, date]] = set()
     for day in days:
         if day.date < as_of:
             continue
         for t in day.transactions:
-            if not (t.name.startswith("CC Payment: ") or t.name.startswith("CC Estimate: ")):
+            if t.card_id is None or not t.is_cc_payment:
                 continue
-            card_id = id_by_name.get(t.name.split(": ", 1)[1])
             basis = t.basis or {}
-            if card_id is None:
-                continue
             if basis.get("kind") == "cycle_estimate" and basis.get("statement_date") is not None:
-                cycle_due.setdefault(card_id, day.date)
+                cycle_due.setdefault(t.card_id, day.date)
+            elif basis.get("kind") == "locked":
+                locked_dues.add((t.card_id, day.date))
             elif basis.get("kind") == "subscription_flat":
-                flat_dues.add((card_id, day.date))
+                flat_dues.add((t.card_id, day.date))
     cards_by_id = {c.id: c for c in active_cards}
     unheld = Decimal("0")
     for bill in early_bills:
-        holding = cycle_due.get(bill.card_id)
+        card = cards_by_id.get(bill.card_id)
+        holding: date | None = None
+        carries_bill_itself = False
+        if card is not None and bill.charged_on is not None and bill.posted:
+            closed_statement_due = _card_payoff_date_for_charge(card, bill.charged_on)
+            if (bill.card_id, closed_statement_due) in locked_dues:
+                holding = closed_statement_due
         if holding is None:
-            card = cards_by_id.get(bill.card_id)
-            fallback = _card_payoff_date_for_charge(card, bill.due) if card is not None else None
-            if fallback is not None and (bill.card_id, fallback) in flat_dues:
-                holding = fallback
-        if holding is None or low_date < holding:
+            holding = cycle_due.get(bill.card_id)
+        if holding is None and card is not None:
+            fallback = _card_payoff_date_for_charge(card, bill.due)
+            if (bill.card_id, fallback) in flat_dues:
+                holding, carries_bill_itself = fallback, True
+        if holding is None or low_date < holding or not (bill.in_balance or carries_bill_itself):
             unheld += bill.amount
     return unheld
 
@@ -511,8 +552,10 @@ def _safety_cycle(active_cards, as_of: date) -> "SafetyCycle | None":
     """The cycle whose payment ends the Safety Margin window (owner, 2026-11-30).
 
     For each card with a statement_day and due_day: the close is the first
-    statement day strictly AFTER as_of (a charge on close day posts to the next
-    statement), the payoff is when a charge made tomorrow leaves checking, so
+    statement day strictly AFTER as_of (a charge MADE today lands on the next
+    statement when today is a statement day; this describes where a new charge
+    lands, not a posted row, since a posted row dated on the close day belongs
+    to the closing statement), the payoff is when a charge made tomorrow leaves checking, so
     close and payoff stay paired. The anchor is the LATEST payoff; ties go to the earliest
     close, then the card name. None when no card qualifies."""
     tomorrow = as_of + timedelta(days=1)

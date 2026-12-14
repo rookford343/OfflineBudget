@@ -5,7 +5,7 @@ means (not refactors that keep every figure identical), and add a matching
 `- vN:` line to the "Calculation changelog" in docs/architecture.md.
 """
 
-CALC_VERSION: int = 20
+CALC_VERSION: int = 21
 
 # Copied from the "Calculation changelog" in docs/architecture.md (a test keeps
 # them equal); change history quotes it when a figure moved because the rules did.
@@ -30,4 +30,5 @@ CALC_CHANGELOG: dict[int, str] = {
     18: "a card bill whose real charge already showed up on its card (pending or posted, up to 7 days early) counts as charged now: Safety Margin, Left to Spend and the Forecast tab's card estimate no longer count it a second time until its date, and an unlinked charge settles a bill by name only on a word that is not a billing platform (an Apple or Amazon charge no longer settles an unrelated Apple or Amazon bill), with the bill's entered statement amount used for the amount match",
     19: "a card bill whose real charge posted to its card up to 7 days early now nets out of the weekly Spendable pacer's card spend at the charge's date instead of counting as discretionary until the bill's date; the subscription fallback and the next cycle's subscription projection no longer add a bill already pending or posted on its card, including one dated after the statement close; a card with no cycle estimate keeps an early-charged bill in its payoff (nothing else holds the charge), on the Safety Margin walk too",
     20: "Safety Margin adds an early-charged card bill (its real charge already on its card, its own date still ahead) back as charged only once the lowest point falls on or after the card payment that holds that charge; a low before that payment keeps the bill subtracted, so the margin no longer reads high by the bill until its date (Left to Spend is unchanged)",
+    21: "Safety Margin finds the card payment that holds an early-charged card bill by the card (not its name) and by the charge's own statement, so a charge made before a statement closed is held by that statement's locked payoff and no longer reads the margin low by the bill; a posted early charge dated after the card's last balance refresh is not added back, since the card's balance does not hold it yet, unless it was entered by hand (that raises the balance directly); a pending early charge is never held by a closed statement's locked payoff, only by the next cycle estimate (Left to Spend is unchanged)",
 }

@@ -1231,6 +1231,7 @@ def build_forecast(
                 is_actual=False,
                 is_cc_payment=True,
                 is_cc_locked=True,
+                card_id=card.id,
                 basis={"kind": "locked", "due_date": due},
             ))
 
@@ -1565,6 +1566,7 @@ def build_forecast(
                 is_actual=False,
                 is_cc_payment=True,
                 is_cc_locked=True,
+                card_id=card_payment.card_id,
                 basis=card_payment.basis,
             ))
 
@@ -1588,6 +1590,7 @@ def build_forecast(
                 category_name="Credit Card Estimate",
                 is_actual=False,
                 is_cc_payment=True,
+                card_id=card_payment.card_id,
                 basis=card_payment.basis,
             ))
 

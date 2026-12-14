@@ -92,6 +92,7 @@ class _Charge:
     amount: Decimal
     merchant: str
     recurring_item_id: int | None
+    manual: bool = False
 
 
 def _candidates(bills: list[CardBill], as_of: date) -> list[CardBill]:
@@ -115,12 +116,37 @@ def early_charged_card_bills(
     return set(early_charge_dates(db, user_id, bills, as_of, include_pending=include_pending))
 
 
+@dataclass(frozen=True)
+class EarlyCharge:
+    """The charge that settled one early-charged bill: the date it arrived and
+    whether it is a posted row (a pending one is always inside the card's
+    pending figure; a posted one is inside its balance only once the balance
+    has been refreshed since)."""
+    on: date
+    posted: bool
+    # A posted row typed in by hand: add_card_transaction raises the card's
+    # balance directly, so the balance already holds it whatever its stamp says.
+    manual: bool = False
+
+
 def early_charge_dates(
     db: Session, user_id: int, bills: list[CardBill], as_of: date,
     *, include_pending: bool = True,
 ) -> dict[tuple[int, date], date]:
     """`early_charged_card_bills` with the date each settling charge arrived,
     for a caller that shows it (the Upcoming Bills list)."""
+    return {
+        key: charge.on
+        for key, charge in early_charges(db, user_id, bills, as_of, include_pending=include_pending).items()
+    }
+
+
+def early_charges(
+    db: Session, user_id: int, bills: list[CardBill], as_of: date,
+    *, include_pending: bool = True,
+) -> dict[tuple[int, date], EarlyCharge]:
+    """`early_charge_dates` with each settling charge's kind, for the caller
+    (Safety Margin) that must know whether the card's balance holds it."""
     candidates = _candidates(bills, as_of)
     if not candidates:
         return {}
@@ -154,7 +180,8 @@ def early_charge_dates(
         models.CardPendingTransaction.amount > 0,
     ).all() if include_pending else []
     charges = [
-        _Charge(("posted", t.id), t.card_id, t.date, Decimal(str(t.amount)), t.merchant or "", t.recurring_item_id)
+        _Charge(("posted", t.id), t.card_id, t.date, Decimal(str(t.amount)), t.merchant or "", t.recurring_item_id,
+                manual=t.source == models.CardTransactionSource.manual)
         for t in posted
     ] + [
         _Charge(("pending", p.id), p.card_id, p.date, Decimal(str(p.amount)), p.merchant or "", None)
@@ -165,7 +192,7 @@ def early_charge_dates(
 
     lo, hi = _AMOUNT_RATIO
     used: set[tuple[str, int]] = set()
-    out: dict[tuple[int, date], date] = {}
+    out: dict[tuple[int, date], EarlyCharge] = {}
     for bill in sorted(candidates, key=lambda b: (b.due, b.recurring_item_id)):
         window_start = bill.due - timedelta(days=EARLY_CHARGE_DAYS)
         for charge in charges:
@@ -179,6 +206,6 @@ def early_charge_dates(
             elif not (_name_evidence(charge.merchant, bill.name) and lo <= charge.amount / bill.amount <= hi):
                 continue
             used.add(charge.key)
-            out[(bill.recurring_item_id, bill.due)] = charge.on
+            out[(bill.recurring_item_id, bill.due)] = EarlyCharge(charge.on, charge.key[0] == "posted", charge.manual)
             break
     return out
