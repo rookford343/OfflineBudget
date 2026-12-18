@@ -46,6 +46,9 @@ export const accountsApi = {
 };
 
 // ── Bank Sync (SimpleFIN + Plaid) ────────────────────────────────────────────
+// A SimpleFIN sync takes 25s to several minutes, well past the shared client's 12s timeout.
+const SYNC_NOW_TIMEOUT_MS = 300_000;
+
 export const bankSyncApi = {
   connect: (setup_token: string) => api.post("/bank-sync/connect", { setup_token }).then((r) => r.data),
   // `data` carries switch_existing: true when the caller is re-submitting
@@ -56,7 +59,7 @@ export const bankSyncApi = {
   // the only way back to the mapping UI without buying a new token.
   accounts: (connectionId: number) => api.get(`/bank-sync/${connectionId}/accounts`).then((r) => r.data),
   status: () => api.get("/bank-sync/status").then((r) => r.data),
-  syncNow: () => api.post("/bank-sync/sync-now").then((r) => r.data),
+  syncNow: () => api.post("/bank-sync/sync-now", undefined, { timeout: SYNC_NOW_TIMEOUT_MS }).then((r) => r.data),
   schedulerStatus: () => api.get("/bank-sync/scheduler-status").then((r) => r.data),
   // connection_id present (and owned, provider="plaid") requests an
   // update-mode token for reconnecting; omitted requests a token for a
