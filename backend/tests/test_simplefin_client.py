@@ -176,3 +176,43 @@ def test_fetch_transactions_flags_pending_and_asks_for_them():
     with _mock_json(payload) as get:
         fetch_transactions("https://user:pw@beta-bridge.simplefin.org/simplefin", "acc-1", datetime(2026, 8, 1))
     assert "pending" not in get.call_args.kwargs["params"]
+
+
+_URL = "https://user:pw@beta-bridge.simplefin.org/simplefin"
+_OK = {"accounts": [{"id": "a1", "balance": "10.00", "transactions": []}]}
+
+
+def test_fetch_transactions_uses_long_read_timeout():
+    with _mock_json(_OK) as mock_get:
+        fetch_transactions(_URL, "a1", datetime(2026, 8, 1))
+    timeout = mock_get.call_args.kwargs["timeout"]
+    assert timeout.read == 120.0 and timeout.connect == 15.0
+
+
+def test_get_retries_one_timeout_then_succeeds():
+    ok = MagicMock()
+    ok.raise_for_status = lambda: None
+    ok.json.return_value = _OK
+    with patch("backend.services.simplefin_client.httpx.get",
+               side_effect=[httpx.ReadTimeout("slow"), ok]) as mock_get:
+        txns, balance, _ = fetch_transactions(_URL, "a1", datetime(2026, 8, 1))
+    assert mock_get.call_count == 2
+    assert balance == Decimal("10.00")
+
+
+def test_get_two_timeouts_raise_redacted_error():
+    exc = httpx.ReadTimeout("timed out for https://user:pw@beta-bridge.simplefin.org/simplefin/accounts")
+    with patch("backend.services.simplefin_client.httpx.get", side_effect=[exc, exc]) as mock_get:
+        with pytest.raises(SimpleFinError) as err:
+            fetch_transactions(_URL, "a1", datetime(2026, 8, 1))
+    assert mock_get.call_count == 2
+    assert "ReadTimeout" in str(err.value)
+    assert "pw" not in str(err.value) and "user" not in str(err.value)
+
+
+def test_get_does_not_retry_server_error():
+    resp = httpx.Response(500, request=httpx.Request("GET", "https://beta-bridge.simplefin.org/simplefin/accounts"))
+    with patch("backend.services.simplefin_client.httpx.get", return_value=resp) as mock_get:
+        with pytest.raises(SimpleFinError, match="HTTP 500"):
+            fetch_transactions(_URL, "a1", datetime(2026, 8, 1))
+    assert mock_get.call_count == 1

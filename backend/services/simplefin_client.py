@@ -22,6 +22,12 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
+# SimpleFIN Bridge refreshes from the bank while the request is open, so a
+# normal response can take 20s+. Wait up to two minutes for the body, but fail
+# fast when the Bridge can't even be reached.
+_FETCH_TIMEOUT = httpx.Timeout(120.0, connect=15.0)
+
+
 class SimpleFinError(Exception):
     """Raised on any SimpleFIN claim/fetch failure -- callers catch per-connection/per-account."""
 
@@ -126,7 +132,7 @@ def claim_setup_token(setup_token: str, timeout: float = 15.0) -> str:
     return _simplefin_url(access_url)
 
 
-def fetch_accounts(access_url: str, timeout: float = 15.0) -> list[SimpleFinAccount]:
+def fetch_accounts(access_url: str, timeout: httpx.Timeout | float = _FETCH_TIMEOUT) -> list[SimpleFinAccount]:
     """Fetch account metadata + balances only (no transactions) -- used for the
     initial link-mapping step in Settings."""
     data = _get(access_url, params={"balances-only": "1"}, timeout=timeout)
@@ -146,7 +152,7 @@ def fetch_accounts(access_url: str, timeout: float = 15.0) -> list[SimpleFinAcco
 
 
 def fetch_transactions(
-    access_url: str, account_id: str, since: datetime, timeout: float = 15.0,
+    access_url: str, account_id: str, since: datetime, timeout: httpx.Timeout | float = _FETCH_TIMEOUT,
     *, include_pending: bool = False,
 ) -> tuple[list[SimpleFinTransaction], Decimal, datetime | None]:
     """Fetch transactions for one account posted after `since`. Returns
@@ -203,13 +209,21 @@ def fetch_transactions(
     return txns, balance, balance_date
 
 
-def _get(access_url: str, params: dict, timeout: float) -> dict:
-    try:
-        base_url, auth = _split_credentials(_simplefin_url(access_url))
-        resp = httpx.get(f"{base_url}/accounts", params=params, timeout=timeout, **({"auth": auth} if auth else {}))
-        resp.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise SimpleFinError(f"SimpleFIN request failed: {_describe_http_error(exc)}") from exc
+def _get(access_url: str, params: dict, timeout: httpx.Timeout | float) -> dict:
+    # One retry, timeouts only: SimpleFIN allows ~24 requests/day, and a 4xx/5xx
+    # (401/403 especially) will not get better by asking again.
+    resp = None
+    for attempt in (1, 2):
+        try:
+            base_url, auth = _split_credentials(_simplefin_url(access_url))
+            resp = httpx.get(f"{base_url}/accounts", params=params, timeout=timeout, **({"auth": auth} if auth else {}))
+            resp.raise_for_status()
+            break
+        except httpx.TimeoutException as exc:
+            if attempt == 2:
+                raise SimpleFinError(f"SimpleFIN request failed: {_describe_http_error(exc)}") from exc
+        except httpx.HTTPError as exc:
+            raise SimpleFinError(f"SimpleFIN request failed: {_describe_http_error(exc)}") from exc
     try:
         return resp.json()
     except ValueError as exc:
