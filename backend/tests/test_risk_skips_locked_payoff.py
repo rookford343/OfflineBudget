@@ -116,8 +116,11 @@ def test_start_inside_a_locked_dip_matches_the_safety_floor(db_session, monkeypa
     db_session.commit()
     risk = forecast_router.get_forecast_risk(account_id=acct.id, days=20, db=db_session, user=user)
     assert risk.at_risk is True
-    assert risk.amount == window.minimum
+    # The date is the candidate's; the amount is the real balance that day.
     assert risk.date == window.minimum_date
+    real = next(d.projected_balance for d in window.days if d.date == risk.date)
+    assert risk.amount == real
+    assert risk.amount < window.minimum
     user.safety_cushion = Decimal("1000")
     db_session.commit()
     risk = forecast_router.get_forecast_risk(account_id=acct.id, days=20, db=db_session, user=user)

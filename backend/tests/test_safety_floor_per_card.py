@@ -22,6 +22,7 @@ from backend.routers import forecast as forecast_router
 from backend.schemas import ForecastTransaction
 from backend.services import budget_snapshot
 from backend.services.budget_snapshot import compute_budget_snapshot
+from backend.services.explain import replay
 from backend.services.forecast_engine import build_forecast
 from backend.services.forecast_walk import (
     floor_balances, floor_entries, locked_payoff_in_balance, standard_walk, walk_risk,
@@ -248,22 +249,62 @@ def test_risk_banner_and_digest_agree_with_safety_margin(db_session, monkeypatch
 
     walk = standard_walk(db_session, user.id, acct.id, TODAY, TODAY + timedelta(days=30))
     entries = floor_entries(db_session, user.id, walk, TODAY)
+    real_on_floor_day = next(e.projected_balance for e in walk if e.date == floor_date)
     assert min(e.projected_balance for e in entries) == floor
 
-    # A cushion just above the floor flags exactly the floor's day and amount.
+    # A cushion just above the floor flags exactly the floor day; the amount is
+    # that day's real walk balance (see test 6).
     user.safety_cushion = floor + Decimal("0.01")
     db_session.commit()
     risk, status = walk_risk(db_session, user.id, walk, TODAY, user.safety_cushion)
     assert (risk["at_risk"], risk["date"], risk["amount"], status) == (
-        True, floor_date, floor, "warning")
+        True, floor_date, real_on_floor_day, "warning")
     via_router = forecast_router.get_forecast_risk(
         account_id=acct.id, days=30, db=db_session, user=user)
-    assert (via_router.date, via_router.amount, via_router.status) == (floor_date, floor, "warning")
+    assert (via_router.date, via_router.amount, via_router.status) == (floor_date, real_on_floor_day, "warning")
     digest = generate_weekly_digest(db_session, user, acct.id)
-    assert (digest.risk.date, digest.risk.amount, digest.risk.status) == (floor_date, floor, "warning")
+    assert (digest.risk.date, digest.risk.amount, digest.risk.status) == (floor_date, real_on_floor_day, "warning")
 
     # A cushion at the floor does not flag it.
     user.safety_cushion = floor
     db_session.commit()
     risk, status = walk_risk(db_session, user.id, walk, TODAY, user.safety_cushion)
     assert risk["at_risk"] is False and status == "ok"
+
+
+# ── 6. real balances are reported, the locked payment is its own row ──────
+
+def test_risk_amount_is_the_walks_real_balance_inside_a_locked_dip(db_session, monkeypatch):
+    user, acct = _two_cards_same_day(db_session, monkeypatch)
+    floor, floor_date = _safety_floor(db_session, user, acct)
+    walk = standard_walk(db_session, user.id, acct.id, TODAY, TODAY + timedelta(days=30))
+    real = next(e.projected_balance for e in walk if e.date == floor_date)
+    assert real < floor  # the day sits inside the locked dip
+
+    user.safety_cushion = floor + Decimal("0.01")
+    db_session.commit()
+    risk, _ = walk_risk(db_session, user.id, walk, TODAY, user.safety_cushion)
+    assert (risk["date"], risk["amount"]) == (floor_date, real)
+    via_router = forecast_router.get_forecast_risk(
+        account_id=acct.id, days=30, db=db_session, user=user)
+    assert (via_router.date, via_router.amount) == (floor_date, real)
+    digest = generate_weekly_digest(db_session, user, acct.id)
+    assert (digest.risk.date, digest.risk.amount) == (floor_date, real)
+
+
+def test_safety_margin_panel_rows_sum_to_the_safety_low(db_session, monkeypatch):
+    user, acct = _two_cards_same_day(db_session, monkeypatch)
+    floor, floor_date = _safety_floor(db_session, user, acct)
+    window = budget_snapshot._lookahead_window(
+        db_session, user.id, acct.id, TODAY, include_unbilled_card_bills=False)
+    real = next(d.projected_balance for d in window.days if d.date == floor_date)
+
+    snap = compute_budget_snapshot(db_session, user, acct.id, as_of=TODAY)
+    rows = snap.explain["safety_margin"].rows
+    assert rows[0].op == "start" and rows[0].amount == real
+    added = [r for r in rows if r.op == "add" and r.label.startswith("Locked ")]
+    assert [r.label for r in added] == ["Locked Alpha Card payment added back"]
+    assert added[0].amount == Decimal("4000.00")
+    # start + locked add-backs is exactly the floor Safety Margin used.
+    assert rows[0].amount + sum((r.amount for r in added), Decimal("0")) == floor
+    assert replay(snap.explain["safety_margin"]) == snap.safety_margin

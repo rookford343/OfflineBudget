@@ -36,7 +36,7 @@ from backend.services.forecast_engine import (
 WalkPurpose = Literal["display", "safety"]
 
 __all__ = [
-    "WALK_LOOKBACK_DAYS", "WalkPurpose", "floor_balances", "floor_entries", "floor_mask", "locked_payoff_in_balance", "walk_risk", "standard_walk", "walk_from",
+    "WALK_LOOKBACK_DAYS", "WalkPurpose", "floor_add_backs", "floor_balances", "floor_entries", "floor_mask", "locked_payoff_in_balance", "walk_risk", "standard_walk", "walk_from",
 ]
 
 
@@ -60,21 +60,36 @@ def walk_from(entries: list[ForecastEntry], as_of: date) -> list[ForecastEntry]:
     return [e for e in entries if e.date >= as_of]
 
 
-def _payoff_outflow(day, active_cards) -> tuple[bool, Decimal]:
-    """(is this a locked card-payoff day, the dollars those payoff lines take
-    out). A payoff line is a projected `is_cc_locked` line, or an actual
+def _payoff_lines(day, active_cards) -> list:
+    """The day's payoff lines: a projected `is_cc_locked` line, or an actual
     negative line whose name matches an active card (a real payoff, or the
-    "Payment in transit: <card>" line). Only those lines' amounts count."""
-    is_payoff, outflow = False, Decimal("0")
-    for t in day.transactions:
+    "Payment in transit: <card>" line)."""
+    return [
+        t for t in day.transactions
         if t.is_cc_locked or (
             t.is_actual and t.amount < 0
             and any(card_matches_description(card, t.name) for card in active_cards)
-        ):
-            is_payoff = True
-            if t.amount < 0:
-                outflow += -t.amount
-    return is_payoff, outflow
+        )
+    ]
+
+
+def _payoff_outflow(day, active_cards) -> tuple[bool, Decimal]:
+    """(is this a locked card-payoff day, the dollars those payoff lines take
+    out). Only the payoff lines' negative amounts count."""
+    lines = _payoff_lines(day, active_cards)
+    return bool(lines), sum((-t.amount for t in lines if t.amount < 0), Decimal("0"))
+
+
+def _payoff_card_name(t, active_cards) -> str:
+    """The card a payoff line pays: the name after "CC Payment:", else the
+    matching active card, else the line's own name."""
+    name = (t.name or "").strip()
+    if name.startswith("CC Payment:"):
+        return name.split(":", 1)[1].strip() or name
+    for card in active_cards:
+        if card_matches_description(card, name):
+            return card.name
+    return name
 
 
 def _is_income_day(day) -> bool:
@@ -122,6 +137,21 @@ def floor_balances(days, active_cards) -> list[Decimal]:
     ]
 
 
+def floor_add_backs(days, active_cards) -> list[list[tuple[str, Decimal]]]:
+    """Per forecast day: the (card, amount) locked payments `floor_balances`
+    adds back that day, so `projected_balance + sum(amounts)` is exactly the
+    day's floor candidate. Empty outside a locked-payoff dip."""
+    out: list[list[tuple[str, Decimal]]] = []
+    current: list[tuple[str, Decimal]] = []
+    for day in days:
+        lines = _payoff_lines(day, active_cards)
+        current = current + [(_payoff_card_name(t, active_cards), -t.amount) for t in lines if t.amount < 0]
+        if _is_income_day(day):
+            current = []
+        out.append(list(current))
+    return out
+
+
 def locked_payoff_in_balance(days, holder_date: date, low_date: date) -> bool:
     """Is a locked payoff dated `holder_date` still taken out of the balance on
     `low_date`? Yes once an income day has come on or after the payoff and by
@@ -138,8 +168,9 @@ def floor_entries(
     same floor as Safety Margin: the balance is computed over the FULL `walk`
     (a locked payoff before `start` still adds back through the next income
     day, as in the Dashboard's `_lookahead_window`), then cut to `start`
-    onward. The risk banner and the weekly digest read this; the amount they
-    report is the candidate balance, not the projected one."""
+    onward. The risk banner and the weekly digest decide at-risk, status and
+    the date on these candidates; `walk_risk` then reports that day's real
+    projected balance as the amount."""
     active_cards = db.query(models.CreditCard).filter(
         models.CreditCard.user_id == user_id,
         models.CreditCard.is_active == True,
@@ -162,6 +193,12 @@ def walk_risk(
     status is "danger" with that first negative day's date and amount."""
     floor = floor_entries(db, user_id, walk, start)
     risk, status = find_balance_risk(floor, cushion), risk_status(floor, cushion)
+    if risk["at_risk"]:
+        # Decided on the floor candidate; the amount shown is the walk's real
+        # balance that day, the figure the Forecast tab draws.
+        real = next((e.projected_balance for e in walk if e.date == risk["date"]), None)
+        if real is not None:
+            risk = {**risk, "amount": real}
     if status != "danger":
         overdraft = find_balance_risk(walk_from(walk, start), Decimal("0"))
         if overdraft["at_risk"]:

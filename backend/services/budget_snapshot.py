@@ -14,7 +14,7 @@ from backend import models
 from backend.schemas import BudgetSnapshot, CardSnapshot, WeeklyLow, WeeklyDigestCategory, MerchantSpendingEntry, ExplainChild
 from backend.services.explain import ExplainBuilder
 from backend.services.card_matching import card_matches_description
-from backend.services.forecast_walk import floor_balances, floor_mask, locked_payoff_in_balance, standard_walk
+from backend.services.forecast_walk import floor_add_backs, floor_balances, floor_mask, locked_payoff_in_balance, standard_walk
 from backend.services.cushion import DEFAULT_CUSHION, cushion_for, cushion_status
 from backend.services.forecast_engine import (
     ScenarioProposal,
@@ -265,6 +265,8 @@ class LookaheadWindow(NamedTuple):
     minimum: Decimal
     minimum_date: date | None
     days: list
+    # Always all-True since the floor stopped masking whole days (v22); kept
+    # because `_weekly_lows` still reads it (and tests build windows with it).
     mask: list[bool]
     # floor_mask over the same days, kept even when `mask` is all-True (the
     # display walk): False inside a locked statement-payment dip. Only used to
@@ -278,6 +280,10 @@ class LookaheadWindow(NamedTuple):
     # display walk's is the true projected balance. Every floor read goes
     # through these, not `days[i].projected_balance`.
     floor: tuple[Decimal, ...] = ()
+    # Per day: the (card, amount) locked payments added back to reach that
+    # day's `floor` candidate (empty on the display walk and outside a dip).
+    # `days[i].projected_balance + sum(add_backs[i]) == floor[i]`.
+    add_backs: tuple[tuple[tuple[str, Decimal], ...], ...] = ()
 
 
 def _dip_cards(days: list, active_cards: list) -> list[str | None]:
@@ -540,9 +546,12 @@ def _lookahead_window(
         else floor_balances(days, active_cards)
     )
     minimum, minimum_date = _floor_minimum(days, floor, as_of)
+    add_backs = () if include_unbilled_card_bills else tuple(
+        tuple(lines) for lines in floor_add_backs(days, active_cards)
+    )
     return LookaheadWindow(
         minimum, minimum_date, days, mask, tuple(locked_mask),
-        tuple(_dip_cards(days, active_cards)), tuple(floor),
+        tuple(_dip_cards(days, active_cards)), tuple(floor), add_backs,
     )
 
 
@@ -900,7 +909,7 @@ def compute_budget_snapshot(
     left_to_spend = (
         leftover - card_spending_this_month - pending_charges_total + charged_so_far + one_offs_on_card
     )
-    # Two walks, same window/start/floor_mask rules (approved 2026-11-06).
+    # Two walks, same window/start rules (approved 2026-11-06).
     # `lookahead_window` leaves this month's not-yet-charged card bills out
     # of the next card payment; Safety Margin reads it and subtracts those
     # bills itself. `display_window` keeps them in, exactly as the Forecast
@@ -913,7 +922,7 @@ def compute_budget_snapshot(
         db, user.id, account_id, as_of, proposal=proposal, overrides=overrides,
     )
     # Safety Margin's low: today through the END of next calendar month,
-    # sliced from lookahead_window with the same floor_mask rule (approved
+    # sliced from lookahead_window with the same floor rule (`floor_balances`, approved
     # 2026-11-06). The 3-month low used to be its starting point, so a dip
     # two months out (a big yearly bill) could drag this month's and this
     # week's figures negative for weeks before it mattered. That low is now
@@ -931,7 +940,18 @@ def compute_budget_snapshot(
         )
     else:
         safety_low, safety_low_date = Decimal("0"), None
-    display_window = _lookahead_window(
+    # The panel shows the low day's REAL projected balance (what the Forecast
+    # tab draws), then each locked payment added back, so the rows sum to
+    # `safety_low`, the floor Safety Margin uses.
+    safety_low_real, safety_low_add_backs = safety_low, []
+    if safety_low_date is not None:
+        for i, day in enumerate(lookahead_window.days):
+            if day.date == safety_low_date:
+                safety_low_real = day.projected_balance
+                if i < len(lookahead_window.add_backs):
+                    safety_low_add_backs = list(lookahead_window.add_backs[i])
+                break
+    display_window =_lookahead_window(
         db, user.id, account_id, as_of, proposal=proposal, overrides=overrides,
         include_unbilled_card_bills=True,
     )
@@ -1156,7 +1176,9 @@ def compute_budget_snapshot(
     safety_low_note = (
         f"Lowest projected checking balance from today through {safety_window_end:%b %-d}"
         + (f", on {safety_low_date:%b %-d}" if safety_low_date else "")
-        + ". Excludes the already-scheduled card payoff."
+        + ". This is the real projected balance, every card payment before it already taken out."
+        + (" A statement payment already locked in is added back on the next row(s)."
+           if safety_low_add_backs else "")
         + " Leaves out this month's card bills not charged yet; they're subtracted below."
         + " Lows further out show as a warning on the 3-month lowest point instead."
     )
@@ -1168,6 +1190,22 @@ def compute_budget_snapshot(
     lookahead_informational_children = (
         _cc_line_children(display_window.days, as_of, display_min_date)
         + _recent_close_children(active_cards, as_of)
+    )
+    safety_margin_builder = ExplainBuilder("Safety Margin").start(
+        f"Lowest point through {safety_window_end:%b %-d}", safety_low_real, note=safety_low_note,
+        informational_children=safety_cc_line_children,
+    )
+    for card_name, add_back in safety_low_add_backs:
+        safety_margin_builder.add(
+            f"Locked {card_name} payment added back", add_back,
+            note="Already scheduled and fixed, so it is not what limits spending",
+        )
+    safety_margin_builder = (
+        safety_margin_builder
+            .subtract("This month's card bills", cc_budget_total,
+                      note="Every recurring subscription charged to a card this month")
+            .add("Card bills already charged", safety_charged,
+                 note="Already posted, so already inside the projected balance")
     )
     left_to_spend_builder = (
         ExplainBuilder("Left to Spend")
@@ -1194,14 +1232,7 @@ def compute_budget_snapshot(
             .start("Spendable this week", left_to_spend_weekly)
             .divide("Days left this week", Decimal(days_left_in_week))
             .build(spendable_today),
-        "safety_margin": ExplainBuilder("Safety Margin")
-            .start(f"Lowest point through {safety_window_end:%b %-d}", safety_low, note=safety_low_note,
-                   informational_children=safety_cc_line_children)
-            .subtract("This month's card bills", cc_budget_total,
-                      note="Every recurring subscription charged to a card this month")
-            .add("Card bills already charged", safety_charged,
-                 note="Already posted, so already inside the projected balance")
-            .build(safety_margin),
+        "safety_margin": safety_margin_builder.build(safety_margin),
         "safety_margin_week": weekly_explanation(
             "Safety Margin (this week)", "Safety Margin", safety_margin, safety_margin_weekly),
         "safety_margin_today": ExplainBuilder("Safety Margin today")

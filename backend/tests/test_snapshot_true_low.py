@@ -213,7 +213,7 @@ def test_explain_note_says_includes(db_session, monkeypatch):
             continue
         assert f"Includes the {CARD} statement payment" in note
         assert "Excludes" not in note
-    assert "Excludes the already-scheduled card payoff" in snap.explain["safety_margin"].rows[0].note
+    assert "real projected balance" in snap.explain["safety_margin"].rows[0].note
 
 
 def test_email_lowest_row_has_note(db_session, monkeypatch):
