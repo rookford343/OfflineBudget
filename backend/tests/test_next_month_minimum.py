@@ -56,10 +56,13 @@ def test_next_calendar_month_bounds_crosses_the_year_in_december():
     assert (start, end, label) == (date(2027, 1, 1), date(2027, 1, 31), "January")
 
 
-def test_next_month_minimum_reads_only_days_inside_next_month(db_session):
+def test_next_month_minimum_reads_only_days_inside_next_month(db_session, monkeypatch):
     """A deeper dip landing AFTER next month must not leak into next
     month's reported low -- the figure has to come from days inside next
-    month only, even when a later day in the 3-month window is lower."""
+    month only, even when a later day in the 3-month window is lower.
+    Today is pinned to as_of: once the real date passes the December dip it
+    is no longer a future planned expense."""
+    _freeze_today(monkeypatch, date(2026, 10, 29))
     user = _user(db_session, username="laterdeeper")
     account = _checking(db_session, user, balance="10000.00")
     db_session.add_all([
