@@ -121,7 +121,7 @@ def _old_window_margin(db, user, account, today):
         db, user.id, account.id, today, include_unbilled_card_bills=False,
     )
     _, end, _ = budget_snapshot._next_calendar_month_bounds(today)
-    low, _ = budget_snapshot._floor_minimum(window.days, window.mask, today, end=end)
+    low, _ = budget_snapshot._floor_minimum(window.days, window.floor, today, end=end)
     return low
 
 

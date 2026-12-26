@@ -14,7 +14,7 @@ from backend import models
 from backend.schemas import BudgetSnapshot, CardSnapshot, WeeklyLow, WeeklyDigestCategory, MerchantSpendingEntry, ExplainChild
 from backend.services.explain import ExplainBuilder
 from backend.services.card_matching import card_matches_description
-from backend.services.forecast_walk import floor_mask, standard_walk
+from backend.services.forecast_walk import floor_balances, floor_mask, locked_payoff_in_balance, standard_walk
 from backend.services.cushion import DEFAULT_CUSHION, cushion_for, cushion_status
 from backend.services.forecast_engine import (
     ScenarioProposal,
@@ -159,12 +159,15 @@ def _unheld_early_charge(
     charge is never on a closed statement (it sits in `card_pending`, which
     feeds the cycle estimate's `carried`), so it skips this step. When the
     walk has a locked payoff for the card on that date it is the holder, even
-    though `floor_mask` hides locked payoffs from the low (the closed
-    statement's amount includes the charge). Otherwise the holder is the
+    though `floor_balances` adds locked payoffs back inside their dip (the
+    closed statement's amount includes the charge). Otherwise the holder is the
     card's cycle-estimate payment (the charge is in its `carried`), or, for a
     card with no estimate, the subscription-fallback payoff for the bill's
     date. A low dated before the holder does not contain the money, so the
     bill stays subtracted; on or after it, the bill is added back as charged.
+    A LOCKED holder is the exception inside its own dip (its payoff day through
+    the next income day): the floor adds that payment back, so a low there
+    does not contain the money either and the bill stays subtracted (v22).
 
     Lines are matched on `ForecastTransaction.card_id`, never the label, so
     cards that share a name stay separate. A bill with no line (suppressed,
@@ -200,18 +203,25 @@ def _unheld_early_charge(
     for bill in early_bills:
         card = cards_by_id.get(bill.card_id)
         holding: date | None = None
+        holder_locked = False
         carries_bill_itself = False
         if card is not None and bill.charged_on is not None and bill.posted:
             closed_statement_due = _card_payoff_date_for_charge(card, bill.charged_on)
             if (bill.card_id, closed_statement_due) in locked_dues:
-                holding = closed_statement_due
+                holding, holder_locked = closed_statement_due, True
         if holding is None:
             holding = cycle_due.get(bill.card_id)
         if holding is None and card is not None:
             fallback = _card_payoff_date_for_charge(card, bill.due)
             if (bill.card_id, fallback) in flat_dues:
                 holding, carries_bill_itself = fallback, True
-        if holding is None or low_date < holding or not (bill.in_balance or carries_bill_itself):
+        # A locked holder is added back on the days of its dip (`floor_balances`),
+        # so a low inside that dip does not contain the charge either.
+        in_dip_of_holder = holder_locked and not locked_payoff_in_balance(days, holding, low_date)
+        if (
+            holding is None or low_date < holding or in_dip_of_holder
+            or not (bill.in_balance or carries_bill_itself)
+        ):
             unheld += bill.amount
     return unheld
 
@@ -246,8 +256,8 @@ def leftover_children(parts: LeftoverParts) -> list[ExplainChild]:
 
 
 class LookaheadWindow(NamedTuple):
-    """The forecast walk + floor_mask built once for the rolling lookahead,
-    plus the 3-month floor read off it. Carrying `days`/`mask` alongside the
+    """The forecast walk + floor balances built once for the rolling lookahead,
+    plus the 3-month floor read off it. Carrying `days`/`floor` alongside the
     floor lets a second caller (the email's next-month low) slice the SAME
     walk instead of re-running build_forecast -- next month always sits
     inside this window, so there is never a reason to ask forecast_engine
@@ -263,6 +273,11 @@ class LookaheadWindow(NamedTuple):
     # Per day: the card whose locked payoff started the dip that day sits in,
     # None outside a dip (or when no card name is recoverable).
     dip_cards: tuple[str | None, ...] = ()
+    # Per day: the balance that may be the reported floor. The Safety walk's is
+    # `floor_balances` (a locked card payment added back inside its dip); the
+    # display walk's is the true projected balance. Every floor read goes
+    # through these, not `days[i].projected_balance`.
+    floor: tuple[Decimal, ...] = ()
 
 
 def _dip_cards(days: list, active_cards: list) -> list[str | None]:
@@ -326,15 +341,16 @@ def _months_ahead_end(as_of: date, months: int) -> date:
 
 
 def _floor_minimum(
-    days: list, mask: list[bool], as_of: date,
+    days: list, balances: list[Decimal], as_of: date,
     *, start: date | None = None, end: date | None = None,
 ) -> tuple[Decimal, date | None]:
-    """Lowest projected balance among `days` on/after `as_of` (and inside
-    [start, end] if given) that floor_mask doesn't exclude, falling back to
-    the unmasked minimum in that same range if every candidate is masked
-    out, and to no answer at all if the range has no forecast days.
-    `start`/`end` being None (the 3-month caller) reproduces exactly the
-    unbounded-range behaviour this had before the next-month low existed."""
+    """Lowest of `balances` (one per day in `days`) among the days on/after
+    `as_of` (and inside [start, end] if given), with that day's date; no
+    answer at all if the range has no forecast days. `balances` is
+    `floor_balances` for the Safety floor and the projected balances for a
+    displayed low. The amount returned is the balance on that list, so on the
+    Safety floor it is the candidate balance, not `projected_balance`. Ties go
+    to the earliest day."""
     def _in_range(d: date) -> bool:
         if d < as_of:
             return False
@@ -344,13 +360,10 @@ def _floor_minimum(
             return False
         return True
 
-    candidates = [day for day, ok in zip(days, mask) if _in_range(day.date) and ok]
-    if not candidates:
-        candidates = [day for day in days if _in_range(day.date)]
+    candidates = [(b, day.date) for day, b in zip(days, balances) if _in_range(day.date)]
     if not candidates:
         return Decimal("0"), None
-    low = min(candidates, key=lambda day: day.projected_balance)
-    return low.projected_balance, low.date
+    return min(candidates, key=lambda c: c[0])
 
 
 def _weekly_status(amount: Decimal, note: str | None, cushion: Decimal) -> str:
@@ -400,14 +413,15 @@ def _lookahead_window(
     include_unbilled_card_bills: bool = False,
 ) -> LookaheadWindow:
     """The lowest projected checking balance over the NEXT `months` months and
-    the day it lands. The Safety walk EXCLUDES the dip caused by the LOCKED-IN
-    card payoff; the display walk reports the true low, dip included.
+    the day it lands. The Safety walk hides only the LOCKED-IN card payment
+    inside its dip (`floor_balances`); the display walk reports the true low,
+    dip included.
 
     Since 2026-11-29 ("Show true low, label it") the display walk
     (`include_unbilled_card_bills=True`) no longer masks the locked dip, so the
     displayed lows match the Forecast tab. `locked_mask`/`dip_cards` on its
     window only drive the "after the {card} statement payment" cause note.
-    Only the Safety walk still masks; everything below about the floor rule
+    Only the Safety walk still adds the locked payment back; everything below about the floor rule
     (2026-08-14) describes that walk.
 
     `include_unbilled_card_bills` picks the walk. False (the default) is
@@ -435,8 +449,18 @@ def _lookahead_window(
 
     Skipping only the locked payoff DAY is not enough and was tried first: the
     balance sits flat at the post-payoff figure until the next inflow, so the
-    minimum simply moved to 8/26 and nothing changed. The locked dip has to be
-    skipped through to the next income event.
+    minimum simply moved to 8/26 and nothing changed. The locked payment has to
+    stay out through to the next income event.
+
+    Since v22 it is the locked PAYMENT that stays out, not the whole day.
+    Hiding the day also hid anything else that landed on it: two cards due the
+    same day, one already locked and the other still an estimate, lost the
+    estimate from the floor and the margin jumped by it until that statement
+    closed. Now, from a locked payoff through to the next income day, a day's
+    floor candidate is its projected balance plus the locked payoff amounts
+    that started or joined the dip (`floor_balances`). Another card's estimate
+    on the same day, and ordinary bills, still count. The reported amount is
+    that candidate balance and the date is the day it is lowest.
 
     A first pass on 2026-08-14 excluded EVERY payoff dip this way and put the
     floor on 8/31 at $5,500.00, which was too generous: it also excluded the
@@ -444,8 +468,8 @@ def _lookahead_window(
     it -- '2026 Forecast'!L36 is the 9/25 payment at $3,200.00, sitting inside
     the B25 range.
 
-    The locked payoff still shows up in the balance walk; it is only barred
-    from being the reported floor.
+    The locked payoff still shows up in the balance walk; it is only added
+    back when reading the floor.
 
     Rolling window, not the calendar quarter (the user, 2026-08-14: "the lowest
     point in the next 3 months"). The calendar quarter shrank as the quarter
@@ -485,7 +509,7 @@ def _lookahead_window(
         overrides=overrides, proposal=proposal,
     )
     if not days:
-        return LookaheadWindow(Decimal("0"), None, [], [], (), ())
+        return LookaheadWindow(Decimal("0"), None, [], [], (), (), ())
 
     # A payoff dip is only recognizable via `is_cc_locked` while it's still a
     # PROJECTED line. Once it becomes a real actual transaction -- recorded
@@ -507,11 +531,18 @@ def _lookahead_window(
     # The displayed lows (the display walk) show the true low, locked payoff
     # dip included (owner, 2026-11-29: "Show true low, label it"). Only the
     # Safety walk still bars the locked dip from being the floor.
-    mask = [True] * len(days) if include_unbilled_card_bills else locked_mask
-    minimum, minimum_date = _floor_minimum(days, mask, as_of)
+    # Safety walk: each day's floor candidate is its balance with the locked
+    # card payments of the current dip added back (`floor_balances`), so a
+    # locked payment is the only thing hidden, never the whole day.
+    mask = [True] * len(days)
+    floor = (
+        [day.projected_balance for day in days] if include_unbilled_card_bills
+        else floor_balances(days, active_cards)
+    )
+    minimum, minimum_date = _floor_minimum(days, floor, as_of)
     return LookaheadWindow(
         minimum, minimum_date, days, mask, tuple(locked_mask),
-        tuple(_dip_cards(days, active_cards)),
+        tuple(_dip_cards(days, active_cards)), tuple(floor),
     )
 
 
@@ -591,7 +622,7 @@ def _next_month_minimum(
     start, end, label = _next_calendar_month_bounds(as_of)
     if not window.days:
         return Decimal("0"), None, start, label
-    minimum, minimum_date = _floor_minimum(window.days, window.mask, as_of, start=start, end=end)
+    minimum, minimum_date = _floor_minimum(window.days, window.floor, as_of, start=start, end=end)
     return minimum, minimum_date, start, label
 
 
@@ -896,7 +927,7 @@ def compute_budget_snapshot(
         safety_window_end = safety_cycle.payoff_date
     if lookahead_window.days:
         safety_low, safety_low_date = _floor_minimum(
-            lookahead_window.days, lookahead_window.mask, as_of, end=safety_window_end,
+            lookahead_window.days, lookahead_window.floor, as_of, end=safety_window_end,
         )
     else:
         safety_low, safety_low_date = Decimal("0"), None
@@ -921,7 +952,7 @@ def compute_budget_snapshot(
     # cushion rule reads the masked low; only a true low below $0 is danger.
     if display_window.days:
         masked_display_min, _ = _floor_minimum(
-            display_window.days, display_window.locked_mask, as_of,
+            display_window.days, floor_balances(display_window.days, active_cards), as_of,
         )
     else:
         masked_display_min = display_min

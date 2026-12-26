@@ -181,8 +181,10 @@ def test_safety_margin_matches_once_the_money_has_left(db_session, monkeypatch):
     posted = compute_budget_snapshot(db_session, user, account.id, as_of=TODAY)
 
     assert in_transit.safety_margin == posted.safety_margin
-    # the payment is out of the margin either way (no other cash flows here)
-    assert in_transit.safety_margin == Decimal("3000.00")
+    # the payment is added back as a locked payment either way: no income
+    # follows, so its dip runs the whole window (v22; it used to read the raw
+    # $3,000.00 only through the "every day masked" fallback, now removed)
+    assert in_transit.safety_margin == Decimal("5000.00")
 
 
 def _checkpoint(db, user, account, balance, note):

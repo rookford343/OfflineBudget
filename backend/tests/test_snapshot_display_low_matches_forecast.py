@@ -75,16 +75,16 @@ def _scenario(db, monkeypatch):
 
 def _walk_lows(db, user, account, *, include_unbilled: bool):
     """(3-month low, its date, next-month low, its date) from one walk, with
-    the snapshot's window, start and floor_mask rules."""
+    the snapshot's window, start and floor_balances rule."""
     days = build_forecast(
         db, user.id, account.id, TODAY - timedelta(days=45),
         budget_snapshot._months_ahead_end(TODAY, 3),
         include_unbilled_card_bills=include_unbilled,
     )
-    mask = budget_snapshot.floor_mask(days, db.query(models.CreditCard).all())
-    low, low_date = budget_snapshot._floor_minimum(days, mask, TODAY)
+    floor = budget_snapshot.floor_balances(days, db.query(models.CreditCard).all())
+    low, low_date = budget_snapshot._floor_minimum(days, floor, TODAY)
     nm_start, nm_end, _ = budget_snapshot._next_calendar_month_bounds(TODAY)
-    nm_low, nm_date = budget_snapshot._floor_minimum(days, mask, TODAY, start=nm_start, end=nm_end)
+    nm_low, nm_date = budget_snapshot._floor_minimum(days, floor, TODAY, start=nm_start, end=nm_end)
     return low, low_date, nm_low, nm_date
 
 

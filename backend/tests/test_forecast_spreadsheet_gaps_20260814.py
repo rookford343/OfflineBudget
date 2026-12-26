@@ -766,8 +766,8 @@ def test_safety_margin_counts_this_months_remaining_card_bills_exactly_once(db_s
 
     full = build_forecast(db_session, user.id, account.id, today - timedelta(days=45),
                           budget_snapshot._months_ahead_end(today, 3))
-    mask = budget_snapshot.floor_mask(full, [c for c in db_session.query(models.CreditCard).all()])
-    full_low, full_low_date = budget_snapshot._floor_minimum(full, mask, today)
+    floor = budget_snapshot.floor_balances(full, [c for c in db_session.query(models.CreditCard).all()])
+    full_low, full_low_date = budget_snapshot._floor_minimum(full, floor, today)
 
     assert full_low_date == date(2026, 5, 3), "the carried cycle must be the 3-month floor here"
     assert snap.lookahead_minimum_date == full_low_date

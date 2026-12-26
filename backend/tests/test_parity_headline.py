@@ -151,8 +151,8 @@ def test_lowest_point_matches_the_forecast_endpoint(db_session, monkeypatch):
     assert resp.status_code == 200
     days = [schemas.ForecastEntry.model_validate(row) for row in resp.json()]
     cards = db_session.query(models.CreditCard).all()
-    mask = budget_snapshot.floor_mask(days, cards)
-    low, low_date = budget_snapshot._floor_minimum(days, mask, TODAY)
+    floor = budget_snapshot.floor_balances(days, cards)
+    low, low_date = budget_snapshot._floor_minimum(days, floor, TODAY)
 
     assert low_date is not None and low_date > date(2026, 11, 9), "the low must follow both locked payoffs"
     assert (snap.lookahead_minimum, snap.lookahead_minimum_date) == (low, low_date)

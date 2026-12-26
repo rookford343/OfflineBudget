@@ -251,6 +251,11 @@ def _line(card_id: int, name: str, kind: str, *, locked: bool = False, **basis):
         basis={"kind": kind, **basis}, card_id=card_id)
 
 
+def _paycheck():
+    return ForecastTransaction(
+        name="Paycheck", amount=Decimal("1000"), type="income", category_name=None, is_actual=False)
+
+
 def _walk(*dated_lines):
     return [SimpleNamespace(date=d, transactions=list(lines)) for d, lines in dated_lines]
 
@@ -293,6 +298,7 @@ def test_unit_h_two_bills_on_one_card_split_across_two_payoffs():
     statement); one after it is paid 12/25 (the next cycle's estimate)."""
     days = _walk(
         (STATEMENT_PAYOFF, [_line(1, "Test Visa", "locked", locked=True, due_date=STATEMENT_PAYOFF)]),
+        (date(2026, 11, 30), [_paycheck()]),     # ends the locked payoff's dip (v22)
         (date(2026, 12, 25), [_line(1, "Test Visa", "cycle_estimate", **CYCLE)]),
     )
     before_close = _bill(1, date(2026, 10, 27), date(2026, 10, 30), "15.00")
@@ -371,3 +377,19 @@ def test_manual_card_transaction_counts_as_in_the_balance(db_session, freeze, sp
         assert seen["low_date"] >= PAYOFF
         assert seen["unheld"] == expect_unheld
         assert (margin == without) == (expect_unheld == Decimal("0"))
+
+
+def test_unit_low_inside_a_locked_holders_dip_keeps_the_bill_subtracted():
+    """v22: the floor adds a locked payment back from its payoff day to the
+    next income day, so a low there does not contain the charge the locked
+    payoff holds. Once an income day has passed, it does."""
+    days = _walk(
+        (STATEMENT_PAYOFF, [_line(1, "Test Visa", "locked", locked=True, due_date=STATEMENT_PAYOFF)]),
+        (date(2026, 11, 30), [_paycheck()]),
+    )
+    bill = _bill(1, date(2026, 10, 27), date(2026, 10, 30), "15.00")
+    as_of = date(2026, 10, 29)
+    for low in (STATEMENT_PAYOFF, date(2026, 11, 28)):
+        assert bs._unheld_early_charge((bill,), [_card(1)], days, as_of, low) == Decimal("15.00")
+    for low in (date(2026, 11, 30), date(2026, 12, 3)):
+        assert bs._unheld_early_charge((bill,), [_card(1)], days, as_of, low) == Decimal("0")

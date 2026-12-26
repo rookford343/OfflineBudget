@@ -118,11 +118,12 @@ def test_safety_margin_unchanged(db_session, monkeypatch):
     safety = budget_snapshot._lookahead_window(
         db_session, user.id, account.id, today, include_unbilled_card_bills=False,
     )
-    # The Safety walk still masks the locked dip...
-    assert not all(safety.mask) and not all(safety.locked_mask)
+    # The Safety walk still keeps the locked payment out of the dip...
+    assert not all(safety.locked_mask)
+    assert tuple(d.projected_balance for d in safety.days) != safety.floor
     _, safety_end, _ = budget_snapshot._next_calendar_month_bounds(today)
     safety_low, _ = budget_snapshot._floor_minimum(
-        safety.days, safety.mask, today, end=safety_end,
+        safety.days, safety.floor, today, end=safety_end,
     )
     true_low, _, _ = _true_low(db_session, user, account, today)
     assert safety_low > true_low

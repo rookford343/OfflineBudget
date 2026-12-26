@@ -90,8 +90,8 @@ def test_risk_minimum_matches_snapshot_floor(db_session, monkeypatch):
     user, acct = _scenario(db_session, monkeypatch, balance="2000.00", with_card=True)
     end = TODAY + timedelta(days=90)
     days = build_forecast(db_session, user.id, acct.id, TODAY - timedelta(days=45), end)
-    mask = budget_snapshot.floor_mask(days, db_session.query(models.CreditCard).all())
-    snap_min, _ = budget_snapshot._floor_minimum(days, mask, TODAY, end=end)
+    floor = budget_snapshot.floor_balances(days, db_session.query(models.CreditCard).all())
+    snap_min, _ = budget_snapshot._floor_minimum(days, floor, TODAY, end=end)
 
     # Set the cushion just above the snapshot floor: /risk must report that
     # exact minimum as its first breach, so it is the lowest the banner sees.
@@ -107,7 +107,8 @@ def test_risk_minimum_matches_snapshot_floor(db_session, monkeypatch):
 
 def test_start_inside_a_locked_dip_matches_the_safety_floor(db_session, monkeypatch):
     # Today (3/27) sits inside the dip that began with the 3/25 payoff and ends
-    # at the 4/1 payday: /risk must mask it just as the Dashboard does.
+    # at the 4/1 payday: /risk reads the same floor candidates as the
+    # Dashboard (the locked payment added back inside the dip).
     today = date(2026, 3, 27)
     user, acct = _scenario(db_session, monkeypatch, balance="2000.00", with_card=True, today=today)
     window = budget_snapshot._lookahead_window(db_session, user.id, acct.id, today, 1, include_unbilled_card_bills=False)
@@ -116,7 +117,7 @@ def test_start_inside_a_locked_dip_matches_the_safety_floor(db_session, monkeypa
     risk = forecast_router.get_forecast_risk(account_id=acct.id, days=20, db=db_session, user=user)
     assert risk.at_risk is True
     assert risk.amount == window.minimum
-    assert risk.date >= date(2026, 4, 1)
+    assert risk.date == window.minimum_date
     user.safety_cushion = Decimal("1000")
     db_session.commit()
     risk = forecast_router.get_forecast_risk(account_id=acct.id, days=20, db=db_session, user=user)
@@ -151,11 +152,14 @@ def test_locked_only_overdraft_is_danger_with_the_negative_day(db_session, monke
     assert digest.risk.status == "danger" and digest.risk.date == date(2026, 3, 25)
 
 
-def test_all_masked_window_falls_back_to_the_raw_walk(db_session, monkeypatch):
-    # No payday inside the window: every day from the payoff on is masked, so
-    # the banner reads the raw dip rather than reporting nothing.
+def test_no_payday_in_the_window_still_adds_the_locked_payment_back(db_session, monkeypatch):
+    # No payday inside the window: the locked payment stays added back for the
+    # whole window (calc v22 removed the "every day masked, read the raw dip"
+    # fallback; nothing is masked any more). 2000 - 1500 locked = 500 raw, but
+    # the floor candidate is 2000, above the cushion.
     user, acct = _scenario(db_session, monkeypatch, balance="2000.00", with_card=True,
                            today=date(2026, 3, 27), payday=date(2026, 6, 1))
     risk = forecast_router.get_forecast_risk(account_id=acct.id, days=10, db=db_session, user=user)
-    assert risk.at_risk is True
-    assert risk.amount == Decimal("500.00")
+    assert risk.at_risk is False
+    assert risk.status == "ok"
+
