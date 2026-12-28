@@ -163,6 +163,20 @@ def _compute_transfer_schedule(
     return topups
 
 
+def _first_open_day(db: Session, user_id: int, account_id: int, today: date) -> date:
+    """The first day a new transfer can still count: today, unless a
+    ForecastDayCheckpoint (typed or the daily sync's) anchors today's balance
+    for this account, in which case tomorrow. A checkpoint overwrites the day's
+    balance after planned transfers are applied, so a transfer dated on an
+    anchored day would vanish from the walk."""
+    anchored = db.query(models.ForecastDayCheckpoint.id).filter(
+        models.ForecastDayCheckpoint.user_id == user_id,
+        models.ForecastDayCheckpoint.account_id == account_id,
+        models.ForecastDayCheckpoint.date == today,
+    ).first() is not None
+    return today + timedelta(days=1) if anchored else today
+
+
 def _check_day_in(rule: models.BufferTransferRule, year: int, month: int) -> date:
     return date(year, month, min(rule.check_day, _last_day_of_month(date(year, month, 1))))
 
@@ -199,7 +213,11 @@ def _compute_transfer_schedules(
     (no buffer transfers; accepted PlannedTransfers are in it) with a running
     total of zero. Check points are today -- covering today up to the day
     before the next check_day -- then every check_day after today through
-    end_date. (If today is itself a check day it is just that check day.) Past
+    end_date. (If today is itself a check day it is just that check day.) If
+    a checkpoint anchors today's balance for the account, the first point is
+    TOMORROW instead (tomorrow up to the day before the next check_day, or just
+    that check day if tomorrow is one): a transfer dated on an anchored day
+    would be overwritten by the checkpoint. Past
     check days never happened, so nothing is ever dated before today and no
     fictional earlier top-up feeds the running total; a caller whose window
     starts in the past simply gets no rule transfers for the past dates.
@@ -248,12 +266,14 @@ def _compute_transfer_schedules(
     if not raw_entries:
         return {}, {}
 
-    # Today first, then each check_day strictly after today.
-    check_days: list[date] = [anchor]
+    # The first open day first (today, or tomorrow when a checkpoint anchors
+    # today), then each check_day strictly after it.
+    first = _first_open_day(db, user_id, rule.to_account_id, anchor)
+    check_days: list[date] = [first] if first <= end_date else []
     cur = anchor.replace(day=1)
     while cur <= end_date:
         cd = _check_day_in(rule, cur.year, cur.month)
-        if anchor < cd <= end_date:
+        if first < cd <= end_date:
             check_days.append(cd)
         cur = date(cur.year + 1, 1, 1) if cur.month == 12 else date(cur.year, cur.month + 1, 1)
 
@@ -1864,7 +1884,11 @@ def suggest_transfer(
         # Default to the 1st of the risk month -- the user pulls the transfer in
         # at the start of the month the shortfall lands in, not a few days
         # before the dip itself. Never a date already in the past though.
-        "date": max(risk_date.replace(day=1), date.today()),
+        # Tomorrow instead of today when a checkpoint anchors today's balance.
+        "date": max(
+            risk_date.replace(day=1),
+            _first_open_day(db, user.id, account_id, date.today()),
+        ),
         "from_account_id": from_account_id,
         "already_planned": already_planned,
     }
@@ -1895,7 +1919,7 @@ def suggest_rule_transfer(
     (v23); it only proposes. `start` is today. When `account_id` has an active
     rule, this returns the FIRST non-zero top-up of the rule's schedule
     (_compute_transfer_schedules, anchored at today): today's own stretch
-    first, so a dip later this month after the check day is covered now, then
+    first (tomorrow's when a checkpoint anchors today), so a dip later this month after the check day is covered now, then
     each later check_day through `end`. The date is never before today. The
     schedule is the same one the Forecast tab's preview applies, so banner and
     preview agree. The rule's own threshold decides, so this does not depend

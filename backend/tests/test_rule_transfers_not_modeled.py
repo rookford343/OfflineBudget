@@ -242,3 +242,71 @@ def test_scenario_and_combined_savings_lines_take_the_preview_flag(db_session, m
     assert plain != prev
     assert prev == baseline_prev
     assert sav_plain != sav_prev
+
+
+def _accept(db, user, savings, checking, body):
+    db.add(models.PlannedTransfer(
+        user_id=user.id, from_account_id=savings.id, to_account_id=checking.id,
+        amount=Decimal(str(body["suggested_transfer_amount"])),
+        target_date=date.fromisoformat(body["suggested_transfer_date"]),
+    ))
+    db.commit()
+
+
+def test_checkpoint_today_dates_the_suggestion_tomorrow_and_accepting_it_sticks(db_session, monkeypatch):
+    # A checkpoint on today overwrites the day's balance, so a transfer dated
+    # today would vanish from the walk and be suggested again.
+    today = date(2026, 6, 20)
+    _pin_today(monkeypatch, today)
+    user, savings, checking = _seed(db_session, bill_day=25, anchor_on=today)
+    c = _client(db_session, user)
+
+    first = _risk(c, checking)
+    assert date.fromisoformat(first["suggested_transfer_date"]) == today + timedelta(days=1)
+    assert Decimal(str(first["suggested_transfer_amount"])) == Decimal("3000.00")
+
+    _accept(db_session, user, savings, checking, first)
+    after = _risk(c, checking)
+
+    assert date.fromisoformat(after["suggested_transfer_date"]) == date(2026, 7, 1)
+    assert after["suggested_transfer_already_planned"] is False
+
+
+def test_no_checkpoint_today_still_dates_the_suggestion_today(db_session, monkeypatch):
+    today = date(2026, 6, 20)
+    _pin_today(monkeypatch, today)
+    user, _savings, checking = _seed(db_session, bill_day=25, anchor_on=today - timedelta(days=1))
+
+    body = _risk(_client(db_session, user), checking)
+
+    assert date.fromisoformat(body["suggested_transfer_date"]) == today
+
+
+def test_tomorrow_that_is_the_check_day_is_just_that_check_day(db_session, monkeypatch):
+    today = date(2026, 6, 30)
+    _pin_today(monkeypatch, today)
+    user, savings, checking = _seed(db_session, bill_day=15, anchor_on=today)
+    c = _client(db_session, user)
+
+    body = _risk(c, checking)
+    assert date.fromisoformat(body["suggested_transfer_date"]) == date(2026, 7, 1)
+    _accept(db_session, user, savings, checking, body)
+    assert date.fromisoformat(_risk(c, checking)["suggested_transfer_date"]) == date(2026, 8, 1)
+
+
+def test_fallback_suggest_transfer_is_tomorrow_when_today_is_anchored(db_session, monkeypatch):
+    from backend.services.forecast_engine import suggest_transfer
+    today = date(2026, 6, 20)
+    _pin_today(monkeypatch, today)
+    user, _savings, checking = _seed(db_session, with_rule=False, bill_day=25, anchor_on=today)
+    risk = {"at_risk": True, "date": date(2026, 6, 25), "amount": Decimal("-2625"),
+            "threshold": Decimal("1000")}
+    entries = build_forecast(db_session, user.id, checking.id, today, date(2026, 7, 31))
+
+    anchored = suggest_transfer(db_session, user, checking.id, risk, entries)
+    db_session.query(models.ForecastDayCheckpoint).delete()
+    db_session.commit()
+    plain = suggest_transfer(db_session, user, checking.id, risk, entries)
+
+    assert anchored["date"] == today + timedelta(days=1)
+    assert plain["date"] == today
