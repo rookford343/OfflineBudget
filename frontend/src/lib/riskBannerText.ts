@@ -71,7 +71,6 @@ export function riskHasContent(risk: Risk | null | undefined): boolean {
   // already_planned no longer suppresses: the backend's amount is already net
   // of any accepted transfer, so a surviving suggestion is a genuine top-up.
   const showSuggestion = !!(
-    risk.at_risk &&
     risk.suggested_transfer_amount != null &&
     risk.suggested_transfer_date != null
   );

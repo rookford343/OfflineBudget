@@ -156,10 +156,16 @@ export const recurringApi = {
 
 // ── Forecast ──────────────────────────────────────────────────────────────────
 export const forecastApi = {
-  range: (accountId: number, start: string, end: string) =>
-    api.get("/forecast", { params: { account_id: accountId, start, end } }).then((r) => r.data),
-  quarters: (accountId: number, year: number) =>
-    api.get("/forecast/quarters", { params: { account_id: accountId, year } }).then((r) => r.data),
+  // includeAutoTransfers previews the Checking level rule's top-ups. Sent only
+  // when true: the server leaves the rule out of every number until accepted.
+  range: (accountId: number, start: string, end: string, includeAutoTransfers = false) =>
+    api.get("/forecast", {
+      params: { account_id: accountId, start, end, ...(includeAutoTransfers ? { include_auto_transfers: true } : {}) },
+    }).then((r) => r.data),
+  quarters: (accountId: number, year: number, includeAutoTransfers = false) =>
+    api.get("/forecast/quarters", {
+      params: { account_id: accountId, year, ...(includeAutoTransfers ? { include_auto_transfers: true } : {}) },
+    }).then((r) => r.data),
   // No client-side override-list variant on purpose. Sending raw deltas skips
   // the server's resolver, which is the only place that knows a committed
   // scenario resolves to nothing -- and it cannot express proposed items at
@@ -170,8 +176,10 @@ export const forecastApi = {
     }).then((r) => r.data),
   combinedSavings: (year: number, years: number) =>
     api.get("/forecast/combined-savings", { params: { year, years } }).then((r) => r.data),
-  multiYear: (accountId: number, startYear: number, years: number) =>
-    api.get("/forecast/multi-year", { params: { account_id: accountId, start_year: startYear, years } }).then((r) => r.data),
+  multiYear: (accountId: number, startYear: number, years: number, includeAutoTransfers = false) =>
+    api.get("/forecast/multi-year", {
+      params: { account_id: accountId, start_year: startYear, years, ...(includeAutoTransfers ? { include_auto_transfers: true } : {}) },
+    }).then((r) => r.data),
   monthlySummary: (accountId: number, year: number, month: number) =>
     api.get("/forecast/monthly-summary", { params: { account_id: accountId, year, month } }).then((r) => r.data),
   risk: (accountId: number, days?: number) =>

@@ -111,7 +111,7 @@ def test_no_sweep_under_pull_from_savings(db_session):
 
     assert sweeps == {}
     assert topups == {}
-    entries = build_forecast(db_session, user.id, checking.id, date(2026, 1, 1), date(2026, 3, 31))
+    entries = build_forecast(db_session, user.id, checking.id, date(2026, 1, 1), date(2026, 3, 31), apply_buffer_transfers=True)
     assert not any(t.name.startswith("Sweep") for e in entries for t in e.transactions)
 
 
@@ -137,7 +137,7 @@ def test_sweep_never_takes_checking_below_the_ceiling_within_the_window(db_sessi
     _rule(db_session, user, savings, checking, sweep_ceiling="2000", sweep_to=savings, check_day=5)
     db_session.commit()
 
-    entries = build_forecast(db_session, user.id, checking.id, date(2026, 1, 1), date(2026, 6, 30))
+    entries = build_forecast(db_session, user.id, checking.id, date(2026, 1, 1), date(2026, 6, 30), apply_buffer_transfers=True)
 
     swept = [(e.date, t.amount) for e in entries for t in e.transactions if t.name.startswith("Sweep to")]
     assert swept == [(date(2026, 1, 5), Decimal("-4000"))]
@@ -167,7 +167,7 @@ def test_sweep_shows_as_an_outflow_on_checking(db_session):
     _rule(db_session, user, savings, checking, sweep_ceiling="2000", sweep_to=savings)
     db_session.commit()
 
-    entries = build_forecast(db_session, user.id, checking.id, date(2026, 1, 1), date(2026, 1, 31))
+    entries = build_forecast(db_session, user.id, checking.id, date(2026, 1, 1), date(2026, 1, 31), apply_buffer_transfers=True)
 
     jan1 = next(e for e in entries if e.date == date(2026, 1, 1))
     sweep = [t for t in jan1.transactions if t.name == "Sweep to Savings"]
@@ -186,7 +186,7 @@ def test_sweep_destination_forecast_shows_the_inflow(db_session):
     _rule(db_session, user, savings, checking, sweep_ceiling="2000", sweep_to=brokerage)
     db_session.commit()
 
-    dest = build_forecast(db_session, user.id, brokerage.id, date(2026, 1, 1), date(2026, 1, 31))
+    dest = build_forecast(db_session, user.id, brokerage.id, date(2026, 1, 1), date(2026, 1, 31), apply_buffer_transfers=True)
     jan1 = next(e for e in dest if e.date == date(2026, 1, 1))
     inflow = [t for t in jan1.transactions if t.name == "Sweep from Main Checking"]
     assert len(inflow) == 1
@@ -195,7 +195,7 @@ def test_sweep_destination_forecast_shows_the_inflow(db_session):
     assert jan1.projected_balance == Decimal("23000.00")
 
     # The top-up source isn't the sweep destination, so it sees no sweep.
-    src = build_forecast(db_session, user.id, savings.id, date(2026, 1, 1), date(2026, 1, 31))
+    src = build_forecast(db_session, user.id, savings.id, date(2026, 1, 1), date(2026, 1, 31), apply_buffer_transfers=True)
     assert not any(t.name.startswith("Sweep") for e in src for t in e.transactions)
 
 

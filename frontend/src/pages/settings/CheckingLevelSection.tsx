@@ -48,7 +48,7 @@ export default function CheckingLevelSection({ savingsStrategy }: { savingsStrat
         <div>
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Keep checking at the right level</span>
           <p className="text-xs text-gray-400">
-            For {checking.name}. Checking holds what bills need; the forecast moves money in from savings before it would run low.
+            For {checking.name}. Checking holds what bills need; when checking would run low, the rule suggests a transfer from savings for you to accept. Nothing is counted until you do.
           </p>
         </div>
         <button

@@ -73,7 +73,7 @@ export function RiskBanner({
   const showTransfer = risk.transfer_triggered && risk.transfer_date && risk.transfer_amount != null;
   // already_planned no longer suppresses: the backend's amount is already net
   // of any accepted transfer, so a surviving suggestion is a genuine top-up.
-  const showSuggestion = risk.at_risk && risk.suggested_transfer_amount != null && risk.suggested_transfer_date != null;
+  const showSuggestion = risk.suggested_transfer_amount != null && risk.suggested_transfer_date != null;
 
   const suggestedFromId = risk.suggested_transfer_from_account_id ?? null;
   const needsSourcePick = suggestedFromId === null;
@@ -98,7 +98,7 @@ export function RiskBanner({
                 {transferHeadline(risk.transfer_amount!, risk.transfer_from, risk.transfer_date!, hidden)}
               </p>
               <p className="text-xs text-warn-text mt-0.5">
-                Modeled automatically to keep the account above its action threshold.
+                Suggested by your Checking level rule. It isn't counted until you accept it.
               </p>
             </div>
           </div>

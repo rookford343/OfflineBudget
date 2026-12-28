@@ -10,7 +10,7 @@ from backend import models
 from backend import schemas
 from backend.dependencies import get_db, get_current_user
 from backend.services import scenario_service
-from backend.services.forecast_engine import build_forecast, build_quarters, find_transfer_signal, suggest_transfer
+from backend.services.forecast_engine import build_forecast, build_quarters, find_transfer_signal, suggest_rule_transfer, suggest_transfer
 from backend.services.cushion import cushion_for
 from backend.services.savings_series import combined_savings_balances
 from backend.services.forecast_walk import checkpoint_delta, standard_walk, walk_from, walk_risk
@@ -31,13 +31,19 @@ def get_forecast(
     account_id: int,
     start: date = Query(...),
     end: date = Query(...),
+    include_auto_transfers: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
+    # include_auto_transfers previews the Checking level rule's top-ups and
+    # sweeps; every other reader leaves them out until a transfer is accepted.
     # Custom walk: the client asks for any range (a calendar month, last
     # month). build_forecast gives the standard walk's balances from its
     # horizon on, whatever the start.
-    return build_forecast(db, user.id, account_id, start, end)
+    return build_forecast(
+        db, user.id, account_id, start, end,
+        apply_buffer_transfers=include_auto_transfers,
+    )
 
 
 @router.get("/baseline", response_model=schemas.ForecastBaselineOut)
@@ -100,7 +106,10 @@ def get_forecast_risk(
     entries = walk_from(walk, start)
     risk, status = walk_risk(db, user.id, walk, start, threshold)
     transfer = find_transfer_signal(entries)
-    suggestion = suggest_transfer(db, user, account_id, risk, entries)
+    suggestion = (
+        suggest_rule_transfer(db, user, account_id, start, end)
+        or suggest_transfer(db, user, account_id, risk, entries)
+    )
     active_rule = db.query(models.BufferTransferRule).filter(
         models.BufferTransferRule.user_id == user.id,
         models.BufferTransferRule.to_account_id == account_id,
@@ -240,10 +249,13 @@ def _attach_quarter_checkpoints(
 def get_quarters(
     account_id: int,
     year: int = Query(default=date.today().year),
+    include_auto_transfers: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
-    quarters = build_quarters(db, user.id, account_id, year)
+    quarters = build_quarters(
+        db, user.id, account_id, year, apply_buffer_transfers=include_auto_transfers,
+    )
     return _attach_quarter_checkpoints(quarters, db, user.id, account_id)
 
 
@@ -267,6 +279,7 @@ def get_multi_year(
     account_id: int,
     start_year: int = Query(default=date.today().year),
     years: int = Query(default=3, ge=1, le=5),
+    include_auto_transfers: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
@@ -278,6 +291,7 @@ def get_multi_year(
     span = build_forecast(
         db, user.id, account_id,
         date(start_year, 1, 1), date(start_year + years - 1, 12, 31),
+        apply_buffer_transfers=include_auto_transfers,
     )
     all_quarters: list[schemas.QuarterSummary] = []
     for y in range(start_year, start_year + years):

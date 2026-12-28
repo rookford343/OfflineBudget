@@ -110,6 +110,16 @@ describe("riskHasContent", () => {
     ).toBe(true);
   });
 
+  test("true for a rule suggestion even when the account is not at risk", () => {
+    expect(
+      riskHasContent({
+        ...base,
+        suggested_transfer_amount: SUGGESTED,
+        suggested_transfer_date: "2026-12-05",
+      }),
+    ).toBe(true);
+  });
+
   test("true for a suggestion", () => {
     expect(
       riskHasContent({

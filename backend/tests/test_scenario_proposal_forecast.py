@@ -231,13 +231,16 @@ def test_a_proposals_buffer_transfer_fires_identically_to_the_real_item(db_sessi
     _overrides, proposal = scenario_service.resolve_scenario(db_session, user.id, scenario.id)
     with_proposal = build_forecast(
         db_session, user.id, checking.id, today, window_end, proposal=proposal,
+        apply_buffer_transfers=True,
     )
 
     # Now make it real and forecast with no proposal at all.
     db_session.query(models.ScenarioProposedItem).delete()
     db_session.add(models.RecurringItem(user_id=user.id, **fields))
     db_session.commit()
-    as_real = build_forecast(db_session, user.id, checking.id, today, window_end)
+    as_real = build_forecast(
+        db_session, user.id, checking.id, today, window_end, apply_buffer_transfers=True,
+    )
 
     transfer_names = [
         t.name for e in with_proposal for t in e.transactions if t.is_transfer

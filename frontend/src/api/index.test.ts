@@ -1,6 +1,6 @@
 import { test, expect, mock } from "bun:test";
 import { api } from "./client";
-import { bankSyncApi } from "./index";
+import { bankSyncApi, forecastApi } from "./index";
 
 test("syncNow posts with a 300000 ms timeout instead of the 12s client default", async () => {
   const post = mock(() => Promise.resolve({ data: { imported: 0, skipped_duplicates: 0 } }));
@@ -13,4 +13,23 @@ test("syncNow posts with a 300000 ms timeout instead of the 12s client default",
   }
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith("/bank-sync/sync-now", undefined, { timeout: 300_000 });
+});
+
+test("forecast range, quarters and multiYear send include_auto_transfers only when true", async () => {
+  const get = mock(() => Promise.resolve({ data: [] }));
+  const original = api.get;
+  (api as any).get = get;
+  try {
+    await forecastApi.range(1, "2026-01-01", "2026-01-31");
+    await forecastApi.quarters(1, 2026);
+    await forecastApi.multiYear(1, 2026, 2);
+    await forecastApi.range(1, "2026-01-01", "2026-01-31", true);
+    await forecastApi.quarters(1, 2026, true);
+    await forecastApi.multiYear(1, 2026, 2, true);
+  } finally {
+    (api as any).get = original;
+  }
+  const params = (get.mock.calls as any[]).map((c) => c[1].params);
+  for (const p of params.slice(0, 3)) expect("include_auto_transfers" in p).toBe(false);
+  for (const p of params.slice(3)) expect(p.include_auto_transfers).toBe(true);
 });

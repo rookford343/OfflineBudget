@@ -901,7 +901,7 @@ def build_forecast(
     end_date: date,
     *,
     overrides: list[dict] | None = None,
-    apply_buffer_transfers: bool = True,
+    apply_buffer_transfers: bool = False,
     proposal: ScenarioProposal | None = None,
     include_unbilled_card_bills: bool = True,
     replan_overdue_card_payoffs: bool = True,
@@ -1822,15 +1822,7 @@ def suggest_transfer(
 
     risk_date = risk["date"]
 
-    window_start = risk_date - timedelta(days=5)
-    window_end = risk_date + timedelta(days=5)
-    already_planned = db.query(models.PlannedTransfer).filter(
-        models.PlannedTransfer.user_id == user.id,
-        models.PlannedTransfer.to_account_id == account_id,
-        models.PlannedTransfer.status.in_([models.PlannedTransferStatus.pending, models.PlannedTransferStatus.scheduled]),
-        models.PlannedTransfer.target_date >= window_start,
-        models.PlannedTransfer.target_date <= window_end,
-    ).first() is not None
+    already_planned = _transfer_planned_near(db, user.id, account_id, risk_date)
 
     window_min = min(
         (e.projected_balance for e in entries),
@@ -1863,6 +1855,58 @@ def suggest_transfer(
     }
 
 
+def _transfer_planned_near(db: Session, user_id: int, account_id: int, around: date) -> bool:
+    """True when a pending or scheduled PlannedTransfer into `account_id` is
+    dated within 5 days of `around`."""
+    return db.query(models.PlannedTransfer).filter(
+        models.PlannedTransfer.user_id == user_id,
+        models.PlannedTransfer.to_account_id == account_id,
+        models.PlannedTransfer.status.in_([models.PlannedTransferStatus.pending, models.PlannedTransferStatus.scheduled]),
+        models.PlannedTransfer.target_date >= around - timedelta(days=5),
+        models.PlannedTransfer.target_date <= around + timedelta(days=5),
+    ).first() is not None
+
+
+def suggest_rule_transfer(
+    db: Session,
+    user: models.User,
+    account_id: int,
+    start: date,
+    end: date,
+) -> dict | None:
+    """The "Checking level" rule's next top-up as a suggestion, or None.
+
+    A BufferTransferRule is never modeled into the walks the numbers read
+    (v23); it only proposes. When `account_id` has an active rule, this
+    returns its FIRST top-up dated on or after `start` and no later than `end`
+    -- amount, its check day (never before `start`), the rule's source
+    account, and `already_planned` as suggest_transfer computes it. The rule's
+    own threshold decides, so this does not depend on the walk being at risk.
+    The schedule's dry run already counts accepted PlannedTransfers, so once a
+    month's top-up is accepted the next suggestion is the following month's.
+    Returns None when there is no active rule or it schedules nothing in the
+    window; callers then fall back to suggest_transfer.
+    """
+    rule = db.query(models.BufferTransferRule).filter(
+        models.BufferTransferRule.user_id == user.id,
+        models.BufferTransferRule.to_account_id == account_id,
+        models.BufferTransferRule.is_active == True,
+    ).order_by(models.BufferTransferRule.id).first()
+    if rule is None:
+        return None
+    schedule, _sweeps = _compute_transfer_schedules(db, user.id, rule, start, end)
+    upcoming = sorted(d for d, amt in schedule.items() if start <= d <= end and amt > 0)
+    if not upcoming:
+        return None
+    day = upcoming[0]
+    return {
+        "amount": schedule[day],
+        "date": max(day, start),
+        "from_account_id": rule.from_account_id,
+        "already_planned": _transfer_planned_near(db, user.id, account_id, day),
+    }
+
+
 def find_transfer_signal(entries: list[ForecastEntry]) -> dict:
     """Scan forecast entries in order and return the first scheduled buffer
     transfer (a ForecastTransaction with is_transfer=True and a positive
@@ -1890,6 +1934,7 @@ def build_quarters(
     overrides: list[dict] | None = None,
     precomputed_days: list[ForecastEntry] | None = None,
     proposal: ScenarioProposal | None = None,
+    apply_buffer_transfers: bool = False,
 ) -> list[QuarterSummary]:
     """Quarter summaries for one calendar year.
 
@@ -1916,12 +1961,14 @@ def build_quarters(
         span = build_forecast(
             db, user_id, account_id, date(date.today().year, 1, 1), full_end,
             overrides=overrides, proposal=proposal,
+            apply_buffer_transfers=apply_buffer_transfers,
         )
         all_days = [d for d in span if full_start <= d.date <= full_end]
     else:
         all_days = build_forecast(
             db, user_id, account_id, full_start, full_end,
             overrides=overrides, proposal=proposal,
+            apply_buffer_transfers=apply_buffer_transfers,
         )
     if not all_days:
         return []

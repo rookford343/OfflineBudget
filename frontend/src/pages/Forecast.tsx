@@ -119,17 +119,21 @@ export default function Forecast() {
   const [yearStartValue, setYearStartValue] = useState("");
   const [yearStartDismissed, setYearStartDismissed] = useState(false);
 
+  // Preview of the Checking level rule's top-ups. Session state only: nothing
+  // else in the app counts them until the user accepts one as a planned transfer.
+  const [includeAuto, setIncludeAuto] = useState(false);
+
   const activeAccountId = accountId ?? checkingAccounts[0]?.id;
   const activeAccount = checkingAccounts.find((a: any) => a.id === activeAccountId);
 
   const { data: singleYearQuarters = [], isLoading: singleLoading } = useQuery({
-    queryKey: ["forecast-quarters", activeAccountId, year],
-    queryFn: () => forecastApi.quarters(activeAccountId, year),
+    queryKey: ["forecast-quarters", activeAccountId, year, includeAuto],
+    queryFn: () => forecastApi.quarters(activeAccountId, year, includeAuto),
     enabled: !!activeAccountId && forecastYears === 1,
   });
   const { data: multiYearQuarters = [], isLoading: multiLoading } = useQuery({
-    queryKey: ["forecast-multi-year", activeAccountId, year, forecastYears],
-    queryFn: () => forecastApi.multiYear(activeAccountId, year, forecastYears),
+    queryKey: ["forecast-multi-year", activeAccountId, year, forecastYears, includeAuto],
+    queryFn: () => forecastApi.multiYear(activeAccountId, year, forecastYears, includeAuto),
     enabled: !!activeAccountId && forecastYears > 1,
   });
   // Everything fetched, then the slice the chosen range shows. The year-start
@@ -746,6 +750,18 @@ export default function Forecast() {
                 <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: "#0ea5e9", opacity: 0.45 }} />
                 Savings ({savingsAccounts.map((a: any) => a.name).join(" + ")})
               </label>
+            )}
+            {risk?.action_threshold != null && (
+              <label className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 cursor-pointer">
+                <input type="checkbox" aria-label="Include auto top-ups" checked={includeAuto}
+                  onChange={e => setIncludeAuto(e.target.checked)} />
+                Include auto top-ups
+              </label>
+            )}
+            {risk?.action_threshold != null && includeAuto && (
+              <p className="w-full text-xs text-gray-400 dark:text-gray-500">
+                Preview only. These transfers aren't counted anywhere else until you accept them.
+              </p>
             )}
             {chartView === "balance" && hasThresholdLine && (
               <label className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 cursor-pointer">

@@ -39,7 +39,7 @@ def test_no_rule_means_no_behavior_change(db_session):
     _add_big_bill(db_session, user, checking)
     db_session.commit()
 
-    with_flag = build_forecast(db_session, user.id, checking.id, date(2026, 7, 1), date(2026, 7, 31))
+    with_flag = build_forecast(db_session, user.id, checking.id, date(2026, 7, 1), date(2026, 7, 31), apply_buffer_transfers=True)
     without_flag = build_forecast(db_session, user.id, checking.id, date(2026, 7, 1), date(2026, 7, 31), apply_buffer_transfers=False)
 
     assert [e.projected_balance for e in with_flag] == [e.projected_balance for e in without_flag]
@@ -52,7 +52,10 @@ def test_transfer_injected_on_checking_when_rule_active(db_session):
     _add_big_bill(db_session, user, checking)
     db_session.commit()
 
-    entries = build_forecast(db_session, user.id, checking.id, date(2026, 7, 1), date(2026, 7, 31))
+    entries = build_forecast(
+        db_session, user.id, checking.id, date(2026, 7, 1), date(2026, 7, 31),
+        apply_buffer_transfers=True,
+    )
 
     jul1 = next(e for e in entries if e.date == date(2026, 7, 1))
     transfer_txns = [t for t in jul1.transactions if t.is_transfer]
@@ -71,7 +74,10 @@ def test_transfer_mirrored_as_outflow_on_savings(db_session):
     _add_big_bill(db_session, user, checking)
     db_session.commit()
 
-    savings_entries = build_forecast(db_session, user.id, savings.id, date(2026, 7, 1), date(2026, 7, 31))
+    savings_entries = build_forecast(
+        db_session, user.id, savings.id, date(2026, 7, 1), date(2026, 7, 31),
+        apply_buffer_transfers=True,
+    )
 
     jul1 = next(e for e in savings_entries if e.date == date(2026, 7, 1))
     transfer_txns = [t for t in jul1.transactions if t.is_transfer]
