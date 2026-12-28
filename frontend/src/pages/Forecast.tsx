@@ -170,8 +170,8 @@ export default function Forecast() {
   // kept, not every third: this is a lookup and the bar series samples it
   // through chartData's own filter, so extra keys are simply never read.
   const { data: combinedSavings = [] } = useQuery({
-    queryKey: ["forecast-quarters", "combined-savings", year, forecastYears],
-    queryFn: () => forecastApi.combinedSavings(year, forecastYears),
+    queryKey: ["forecast-quarters", "combined-savings", year, forecastYears, includeAuto],
+    queryFn: () => forecastApi.combinedSavings(year, forecastYears, includeAuto),
     enabled: showSavings && savingsAccounts.length > 0,
   });
   const savingsByDate: Record<string, number> = Object.fromEntries(
@@ -474,8 +474,8 @@ export default function Forecast() {
   // behind, which would 404 server-side).
   const scenarioYearQueries = useQueries({
     queries: Array.from({ length: forecastYears }, (_, i) => year + i).map((y) => ({
-      queryKey: ["forecast-quarters-scenario", activeAccountId, y, scenarioId],
-      queryFn: () => forecastApi.quartersWithScenarioId(activeAccountId, y, scenarioId!),
+      queryKey: ["forecast-quarters-scenario", activeAccountId, y, scenarioId, includeAuto],
+      queryFn: () => forecastApi.quartersWithScenarioId(activeAccountId, y, scenarioId!, includeAuto),
       enabled: !!activeAccountId && scenarioId !== null && (scenarios as any[]).some((s: any) => s.id === scenarioId),
     })),
   });

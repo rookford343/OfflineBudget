@@ -170,12 +170,13 @@ export const forecastApi = {
   // the server's resolver, which is the only place that knows a committed
   // scenario resolves to nothing -- and it cannot express proposed items at
   // all. Always identify the scenario by id.
-  quartersWithScenarioId: (accountId: number, year: number, scenarioId: number) =>
+  quartersWithScenarioId: (accountId: number, year: number, scenarioId: number, includeAutoTransfers = false) =>
     api.post("/forecast/quarters-scenario", {
       account_id: accountId, year, scenario_id: scenarioId,
+      ...(includeAutoTransfers ? { include_auto_transfers: true } : {}),
     }).then((r) => r.data),
-  combinedSavings: (year: number, years: number) =>
-    api.get("/forecast/combined-savings", { params: { year, years } }).then((r) => r.data),
+  combinedSavings: (year: number, years: number, includeAutoTransfers = false) =>
+    api.get("/forecast/combined-savings", { params: { year, years, ...(includeAutoTransfers ? { include_auto_transfers: true } : {}) } }).then((r) => r.data),
   multiYear: (accountId: number, startYear: number, years: number, includeAutoTransfers = false) =>
     api.get("/forecast/multi-year", {
       params: { account_id: accountId, start_year: startYear, years, ...(includeAutoTransfers ? { include_auto_transfers: true } : {}) },

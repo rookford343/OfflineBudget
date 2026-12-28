@@ -67,7 +67,8 @@ def _rule(db, user, savings, checking, sweep_ceiling=None, sweep_to=None, check_
 
 # ── schedule ──────────────────────────────────────────────────────────────────
 
-def test_topup_schedule_unchanged_when_no_sweep_is_set(db_session):
+def test_topup_schedule_unchanged_when_no_sweep_is_set(db_session, pin_today):
+    pin_today(date(2026, 1, 1))
     user, savings, checking, _ = _seed(db_session, checking_balance="500.00")
     _monthly(db_session, user, checking, "Big Bill", "3000.00", 15, models.RecurringType.expense)
     _monthly(db_session, user, checking, "Paycheck", "2000.00", 20, models.RecurringType.income)
@@ -84,7 +85,8 @@ def test_topup_schedule_unchanged_when_no_sweep_is_set(db_session):
     assert topups == {date(2026, 1, 1): Decimal("4000"), date(2026, 3, 1): Decimal("2000")}
 
 
-def test_sweep_moves_whole_increments_of_the_excess_under_save_monthly(db_session):
+def test_sweep_moves_whole_increments_of_the_excess_under_save_monthly(db_session, pin_today):
+    pin_today(date(2026, 1, 1))
     user, savings, checking, _ = _seed(db_session)
     _bill_and_paycheck(db_session, user, checking)
     rule = _rule(db_session, user, savings, checking, sweep_ceiling="2000", sweep_to=savings)
@@ -125,12 +127,13 @@ def test_no_sweep_when_ceiling_or_destination_missing(db_session):
     assert sweeps == {}
 
 
-def test_sweep_never_takes_checking_below_the_ceiling_within_the_window(db_session):
+def test_sweep_never_takes_checking_below_the_ceiling_within_the_window(db_session, pin_today):
     """Check day the 5th, low point late in the month (rent on the 25th,
     paycheck on the 28th, net zero per month): the sweep sized on the 5th
     must still leave the 25th at or above the ceiling. Sizing it on the
     check-day balance instead (9,000 - 2,000 = 7,000) would put the 25th at
     -1,000."""
+    pin_today(date(2026, 1, 5))
     user, savings, checking, _ = _seed(db_session, checking_balance="9000.00")
     _monthly(db_session, user, checking, "Rent", "3000.00", 25, models.RecurringType.expense)
     _monthly(db_session, user, checking, "Paycheck", "3000.00", 28, models.RecurringType.income)
@@ -145,9 +148,10 @@ def test_sweep_never_takes_checking_below_the_ceiling_within_the_window(db_sessi
     assert min(e.projected_balance for e in in_windows) == Decimal("2000.00")
 
 
-def test_sweep_is_the_same_whatever_window_end_the_caller_asks_for(db_session):
+def test_sweep_is_the_same_whatever_window_end_the_caller_asks_for(db_session, pin_today):
     """A caller whose window ends before the month's low point (e.g. a short
     risk query) must not see a bigger sweep than a full-year caller does."""
+    pin_today(date(2026, 1, 1))
     user, savings, checking, _ = _seed(db_session)
     _bill_and_paycheck(db_session, user, checking)
     rule = _rule(db_session, user, savings, checking, sweep_ceiling="2000", sweep_to=savings)
@@ -161,7 +165,8 @@ def test_sweep_is_the_same_whatever_window_end_the_caller_asks_for(db_session):
 
 # ── engine injection ──────────────────────────────────────────────────────────
 
-def test_sweep_shows_as_an_outflow_on_checking(db_session):
+def test_sweep_shows_as_an_outflow_on_checking(db_session, pin_today):
+    pin_today(date(2026, 1, 1))
     user, savings, checking, _ = _seed(db_session)
     _bill_and_paycheck(db_session, user, checking)
     _rule(db_session, user, savings, checking, sweep_ceiling="2000", sweep_to=savings)
@@ -178,9 +183,10 @@ def test_sweep_shows_as_an_outflow_on_checking(db_session):
     assert min(e.projected_balance for e in entries) == Decimal("2500.00")
 
 
-def test_sweep_destination_forecast_shows_the_inflow(db_session):
+def test_sweep_destination_forecast_shows_the_inflow(db_session, pin_today):
     """The destination here is a third account (not the top-up source), so
     the engine has to find the rule by sweep_to_account_id too."""
+    pin_today(date(2026, 1, 1))
     user, savings, checking, brokerage = _seed(db_session)
     _bill_and_paycheck(db_session, user, checking)
     _rule(db_session, user, savings, checking, sweep_ceiling="2000", sweep_to=brokerage)

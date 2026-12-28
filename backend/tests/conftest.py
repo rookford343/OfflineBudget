@@ -75,3 +75,19 @@ def test_card(db_session, test_user):
     db_session.add(card)
     db_session.commit()
     return card
+
+
+@pytest.fixture()
+def pin_today(monkeypatch):
+    """pin_today(date): the "today" the forecast engine reads, so a fixed-date
+    scenario keeps its meaning as the calendar moves on."""
+    from datetime import date as _date
+
+    def _pin(fixed):
+        class _FixedDate(_date):
+            @classmethod
+            def today(cls):
+                return fixed
+        monkeypatch.setattr("backend.services.forecast_engine.date", _FixedDate)
+        monkeypatch.setattr("backend.routers.forecast._today", lambda: fixed)
+    return _pin

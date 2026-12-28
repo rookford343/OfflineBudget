@@ -30,7 +30,7 @@ def _add_big_bill(db, user, checking):
     db.add(models.RecurringItem(
         user_id=user.id, account_id=checking.id, name="Big Bill", amount=Decimal("3125.00"),
         type=models.RecurringType.expense, frequency=models.RecurringFrequency.monthly,
-        day_of_month=15, start_date=date(2026, 1, 1),
+        day_of_month=15, start_date=date(2026, 7, 1),
     ))
 
 
@@ -46,7 +46,8 @@ def test_no_rule_means_no_behavior_change(db_session):
     assert not any(t.is_transfer for e in with_flag for t in e.transactions)
 
 
-def test_transfer_injected_on_checking_when_rule_active(db_session):
+def test_transfer_injected_on_checking_when_rule_active(db_session, pin_today):
+    pin_today(date(2026, 7, 1))
     user, savings, checking = _make_user_accounts(db_session)
     _make_rule(db_session, user, savings, checking)
     _add_big_bill(db_session, user, checking)
@@ -68,7 +69,8 @@ def test_transfer_injected_on_checking_when_rule_active(db_session):
     assert jul15.projected_balance == Decimal("375.00")
 
 
-def test_transfer_mirrored_as_outflow_on_savings(db_session):
+def test_transfer_mirrored_as_outflow_on_savings(db_session, pin_today):
+    pin_today(date(2026, 7, 1))
     user, savings, checking = _make_user_accounts(db_session)
     _make_rule(db_session, user, savings, checking)
     _add_big_bill(db_session, user, checking)

@@ -148,25 +148,17 @@ def _compute_transfer_schedule(
     end_date: date,
     overrides: list[dict] | None = None,
     proposal: ScenarioProposal | None = None,
+    today: date | None = None,
 ) -> dict[date, Decimal]:
-    """Dry-run `rule.to_account_id` with no transfers applied, then decide on
-    each check_day whether a buffer transfer is needed to keep it above
-    `rule.action_threshold` before the next check_day. Each month's decision
-    credits transfers already scheduled in earlier months, so a transfer
-    from July isn't re-counted as still needed in August.
+    """Top-ups the rule would make into `rule.to_account_id`, keyed by date.
 
-    Anchored at January 1st of start_date's year (not start_date itself) so
-    the schedule is independent of which window the caller requested --
-    otherwise a query starting mid-month (e.g. /forecast/risk starting at
-    date.today()) would skip that month's check_day entirely, while a
-    full-year query (e.g. /forecast/quarters) would catch it, producing
-    contradictory numbers for the same account on the same day.
-
-    Top-ups only; see _compute_transfer_schedules for the sweep as well.
+    Anchored at TODAY, never at an earlier date; see _compute_transfer_schedules
+    for the semantics (today's stretch, then each later check_day, nothing
+    dated before today). Top-ups only; the sweep comes from the same call.
     """
     topups, _ = _compute_transfer_schedules(
         db, user_id, rule, start_date, end_date,
-        overrides=overrides, proposal=proposal, include_sweep=False,
+        overrides=overrides, proposal=proposal, include_sweep=False, today=today,
     )
     return topups
 
@@ -197,24 +189,46 @@ def _compute_transfer_schedules(
     overrides: list[dict] | None = None,
     proposal: ScenarioProposal | None = None,
     include_sweep: bool = True,
+    today: date | None = None,
 ) -> tuple[dict[date, Decimal], dict[date, Decimal]]:
-    """(top-ups into to_account, sweeps out of it), both keyed by check_day.
+    """(top-ups into to_account, sweeps out of it), keyed by the date each
+    would happen.
 
-    Top-ups are exactly _compute_transfer_schedule's original rule. After
-    each check_day's top-up decision, when the sweep is active
+    Anchored at TODAY (`today`, default date.today()), whatever window the
+    caller asked for: the dry run starts today from the real projected balance
+    (no buffer transfers; accepted PlannedTransfers are in it) with a running
+    total of zero. Check points are today -- covering today up to the day
+    before the next check_day -- then every check_day after today through
+    end_date. (If today is itself a check day it is just that check day.) Past
+    check days never happened, so nothing is ever dated before today and no
+    fictional earlier top-up feeds the running total; a caller whose window
+    starts in the past simply gets no rule transfers for the past dates.
+
+    For each point, when the lowest balance from there to the next check point
+    (adjusted for earlier top-ups in this schedule) is below
+    `rule.action_threshold`, the top-up is whole `increment`s up to
+    `rule.target_floor`, dated at the point. Because the schedule is the same
+    for every caller, the risk banner's suggestion (suggest_rule_transfer: the
+    first top-up) and the Forecast tab's preview agree across any year
+    boundary.
+
+    After each point's top-up decision, when the sweep is active
     (_sweep_active), whole `increment`s of `lowest - sweep_ceiling` move to
-    sweep_to_account -- `lowest` being the lowest balance from this check_day
-    up to the next one, adjusted for every earlier top-up AND sweep. Sizing
-    off the window's LOWEST point is what guarantees the sweep never pushes
-    checking under the ceiling before the next check_day.
+    sweep_to_account -- `lowest` being the lowest balance from the point up to
+    the next one, adjusted for every earlier top-up AND sweep. Sizing off the
+    window's LOWEST point is what guarantees the sweep never pushes checking
+    under the ceiling before the next check point.
 
     The sweep's last window always runs to the day before the NEXT check_day,
     even past end_date: sized on a truncated window, a caller whose range
     ends before the month's low point (e.g. a short risk query) would see a
     bigger sweep on the same day than a full-year caller does. Top-ups keep
-    their original end_date clipping so their behaviour is unchanged.
+    their end_date clipping.
     """
-    anchor = date(start_date.year, 1, 1)
+    today = today or date.today()
+    if end_date < today:
+        return {}, {}
+    anchor = today
     sweeping = include_sweep and _sweep_active(db, user_id, rule)
 
     # First check_day strictly after end_date: later this month, or next month's.
@@ -234,11 +248,12 @@ def _compute_transfer_schedules(
     if not raw_entries:
         return {}, {}
 
-    check_days: list[date] = []
-    cur = anchor
+    # Today first, then each check_day strictly after today.
+    check_days: list[date] = [anchor]
+    cur = anchor.replace(day=1)
     while cur <= end_date:
         cd = _check_day_in(rule, cur.year, cur.month)
-        if anchor <= cd <= end_date:
+        if anchor < cd <= end_date:
             check_days.append(cd)
         cur = date(cur.year + 1, 1, 1) if cur.month == 12 else date(cur.year, cur.month + 1, 1)
 
@@ -1257,7 +1272,7 @@ def build_forecast(
         for rule in transfer_rules:
             schedule, sweeps = _compute_transfer_schedules(
                 db, user_id, rule, start_date, end_date,
-                overrides=overrides, proposal=proposal,
+                overrides=overrides, proposal=proposal, today=today,
             )
             if schedule and rule.to_account_id == account_id:
                 incoming_transfer_schedules.append((rule, schedule))
@@ -1877,13 +1892,15 @@ def suggest_rule_transfer(
     """The "Checking level" rule's next top-up as a suggestion, or None.
 
     A BufferTransferRule is never modeled into the walks the numbers read
-    (v23); it only proposes. When `account_id` has an active rule, this
-    returns its FIRST top-up dated on or after `start` and no later than `end`
-    -- amount, its check day (never before `start`), the rule's source
-    account, and `already_planned` as suggest_transfer computes it. The rule's
-    own threshold decides, so this does not depend on the walk being at risk.
-    The schedule's dry run already counts accepted PlannedTransfers, so once a
-    month's top-up is accepted the next suggestion is the following month's.
+    (v23); it only proposes. `start` is today. When `account_id` has an active
+    rule, this returns the FIRST non-zero top-up of the rule's schedule
+    (_compute_transfer_schedules, anchored at today): today's own stretch
+    first, so a dip later this month after the check day is covered now, then
+    each later check_day through `end`. The date is never before today. The
+    schedule is the same one the Forecast tab's preview applies, so banner and
+    preview agree. The rule's own threshold decides, so this does not depend
+    on the walk being at risk. The dry run counts accepted PlannedTransfers,
+    so once a top-up is accepted the next suggestion is the following one.
     Returns None when there is no active rule or it schedules nothing in the
     window; callers then fall back to suggest_transfer.
     """
@@ -1894,14 +1911,16 @@ def suggest_rule_transfer(
     ).order_by(models.BufferTransferRule.id).first()
     if rule is None:
         return None
-    schedule, _sweeps = _compute_transfer_schedules(db, user.id, rule, start, end)
-    upcoming = sorted(d for d, amt in schedule.items() if start <= d <= end and amt > 0)
+    schedule, _sweeps = _compute_transfer_schedules(
+        db, user.id, rule, start, end, today=start,
+    )
+    upcoming = sorted(d for d, amt in schedule.items() if amt > 0)
     if not upcoming:
         return None
     day = upcoming[0]
     return {
         "amount": schedule[day],
-        "date": max(day, start),
+        "date": day,
         "from_account_id": rule.from_account_id,
         "already_planned": _transfer_planned_near(db, user.id, account_id, day),
     }

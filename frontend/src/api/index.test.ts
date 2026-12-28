@@ -33,3 +33,26 @@ test("forecast range, quarters and multiYear send include_auto_transfers only wh
   for (const p of params.slice(0, 3)) expect("include_auto_transfers" in p).toBe(false);
   for (const p of params.slice(3)) expect(p.include_auto_transfers).toBe(true);
 });
+
+test("scenario quarters and combined savings send include_auto_transfers only when true", async () => {
+  const get = mock(() => Promise.resolve({ data: [] }));
+  const post = mock(() => Promise.resolve({ data: [] }));
+  const [origGet, origPost] = [api.get, api.post];
+  (api as any).get = get;
+  (api as any).post = post;
+  try {
+    await forecastApi.quartersWithScenarioId(1, 2026, 5);
+    await forecastApi.quartersWithScenarioId(1, 2026, 5, true);
+    await forecastApi.combinedSavings(2026, 1);
+    await forecastApi.combinedSavings(2026, 1, true);
+  } finally {
+    (api as any).get = origGet;
+    (api as any).post = origPost;
+  }
+  const bodies = (post.mock.calls as any[]).map((c) => c[1]);
+  expect("include_auto_transfers" in bodies[0]).toBe(false);
+  expect(bodies[1].include_auto_transfers).toBe(true);
+  const params = (get.mock.calls as any[]).map((c) => c[1].params);
+  expect("include_auto_transfers" in params[0]).toBe(false);
+  expect(params[1].include_auto_transfers).toBe(true);
+});

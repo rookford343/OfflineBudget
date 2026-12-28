@@ -20,6 +20,7 @@ ZERO = Decimal("0")
 
 def combined_savings_balances(
     db: Session, user_id: int, year: int, years: int,
+    apply_buffer_transfers: bool = False,
 ) -> list[tuple[date, Decimal]]:
     """(date, combined projected balance) for each day in the span, oldest first."""
     accounts = db.query(models.Account).filter(
@@ -30,10 +31,13 @@ def combined_savings_balances(
     by_date: dict[date, Decimal] = {}
     for acct in accounts:
         if years == 1:
-            quarters = build_quarters(db, user_id, acct.id, year)
+            quarters = build_quarters(
+                db, user_id, acct.id, year, apply_buffer_transfers=apply_buffer_transfers,
+            )
         else:
             span = build_forecast(
                 db, user_id, acct.id, date(year, 1, 1), date(year + years - 1, 12, 31),
+                apply_buffer_transfers=apply_buffer_transfers,
             )
             quarters = [
                 q for y in range(year, year + years)

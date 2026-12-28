@@ -263,6 +263,7 @@ def get_quarters(
 def get_combined_savings(
     year: int = Query(default=date.today().year),
     years: int = Query(default=1, ge=1, le=5),
+    include_auto_transfers: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
@@ -270,7 +271,7 @@ def get_combined_savings(
     the Forecast chart's savings bars (same walks as /quarters and /multi-year)."""
     return [
         schemas.CombinedSavingsDay(date=d, balance=b)
-        for d, b in combined_savings_balances(db, user.id, year, years)
+        for d, b in combined_savings_balances(db, user.id, year, years, include_auto_transfers)
     ]
 
 
@@ -365,6 +366,8 @@ class ScenarioForecastRequest(BaseModel):
     # that can build a proposal's transient objects, and the only side that
     # knows a committed scenario resolves to nothing.
     scenario_id: int | None = None
+    # Preview the Checking level rule's top-ups, same as the baseline line.
+    include_auto_transfers: bool = False
 
 
 @router.post("/quarters-scenario", response_model=list[schemas.QuarterSummary])
@@ -386,4 +389,5 @@ def get_quarters_with_scenario(
     return build_quarters(
         db, user.id, body.account_id, body.year,
         overrides=overrides, proposal=proposal,
+        apply_buffer_transfers=body.include_auto_transfers,
     )
