@@ -52,6 +52,7 @@ ORDER_MEMBER_NAMES = ("order history.csv",)
 ORDER_MEMBER_PREFIXES = ("retail.orderhistory",)
 REFUND_MEMBER_NAMES = ("refund details.csv",)
 REFUND_MEMBER_PREFIXES = ("retail.customerreturns", "retail.ordersreturned")
+RETURN_MEMBER_NAMES = ("return requests.csv",)
 
 # Rows from these storefronts are not online Amazon orders and are dropped.
 EXCLUDED_WEBSITES = ("wholefoods",)
@@ -352,6 +353,31 @@ def _parse_refunds(index, reader, counter: _Counter, refunds: list[ParsedRefund]
         refunds.append(ParsedRefund(order_id, line_no, _clean_asin(_cell(row, c_asin)), amount, refund_date))
 
 
+def _parse_returns(index, reader, counter: _Counter) -> None:
+    """Return Requests.csv: which ASINs came back per order. Used only to fill
+    in refund rows that carry no ASIN of their own."""
+    c_order = _require(index, ORDER_ID, "Order ID")
+    c_asin = _require(index, ASIN, "ASIN")
+    for row in _rows(reader, counter):
+        counter.read_row()
+        order_id = _cell(row, c_order)
+        asin = _clean_asin(_cell(row, c_asin))
+        if not order_id or len(order_id) > MAX_ORDER_ID or asin is None:
+            counter.rows_skipped += 1
+            continue
+        counter.returned_asins.setdefault(order_id, set()).add(asin)
+
+
+def _fill_refund_asins(refunds: list[ParsedRefund], returned: dict[str, set[str]]) -> list[ParsedRefund]:
+    out = []
+    for r in refunds:
+        asins = returned.get(r.order_id, ())
+        if r.asin is None and len(asins) == 1:
+            r = dataclasses.replace(r, asin=next(iter(asins)))
+        out.append(r)
+    return out
+
+
 def _parse_csv(content: bytes, counter: _Counter, items: list, refunds: list) -> None:
     index, reader = _read_table(content)
     if _is_order_table(index):
@@ -372,6 +398,8 @@ def _member_kind(name: str) -> str | None:
         return "orders"
     if base in REFUND_MEMBER_NAMES or base.startswith(REFUND_MEMBER_PREFIXES):
         return "refunds"
+    if base in RETURN_MEMBER_NAMES:
+        return "returns"
     return None
 
 
@@ -389,9 +417,9 @@ def _parse_zip(content: bytes, counter: _Counter, items: list, refunds: list) ->
             ((kind, info) for info in infos if not info.is_dir() and (kind := _member_kind(info.filename))),
             key=lambda pair: pair[0] != "orders",
         )
-        if not wanted:
+        if not any(kind != "returns" for kind, _ in wanted):
             raise AmazonParseError("No order history file was found in this ZIP.")
-        for _kind, info in wanted:
+        for kind, info in wanted:
             if info.file_size > MAX_MEMBER_BYTES:
                 raise AmazonParseError("A file inside this ZIP is too large.")
             if info.file_size / max(info.compress_size, 1) > MAX_COMPRESSION_RATIO:
@@ -403,7 +431,11 @@ def _parse_zip(content: bytes, counter: _Counter, items: list, refunds: list) ->
                 raise AmazonParseError("A file inside this ZIP could not be read.") from None
             if len(data) > MAX_MEMBER_BYTES:
                 raise AmazonParseError("A file inside this ZIP is too large.")
-            _parse_csv(data, counter, items, refunds)
+            if kind == "returns":
+                index, reader = _read_table(data)
+                _parse_returns(index, reader, counter)
+            else:
+                _parse_csv(data, counter, items, refunds)
 
 
 def _flag_shipped_elsewhere(items: list[ParsedItem], addresses: list[str]) -> list[ParsedItem]:
@@ -437,4 +469,5 @@ def parse_export(content: bytes, filename: str) -> tuple[list[ParsedItem], list[
         _parse_csv(content, counter, items, refunds)
         kind = "csv"
     items = _flag_shipped_elsewhere(items, counter.item_addresses)
+    refunds = _fill_refund_asins(refunds, counter.returned_asins)
     return items, refunds, ParseMeta(kind, counter.rows_read, counter.rows_skipped)
