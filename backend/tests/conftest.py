@@ -6,11 +6,15 @@ import os
 import shutil
 import tempfile
 
-_DEFAULT_DB_URL = "sqlite:///./data/budget.db"
-if os.environ.get("DATABASE_URL", _DEFAULT_DB_URL) == _DEFAULT_DB_URL:
-    _TEST_DB_DIR = tempfile.mkdtemp(prefix="offlinebudget-tests-")
-    atexit.register(shutil.rmtree, _TEST_DB_DIR, ignore_errors=True)
-    os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_DIR}/test.db"
+# Always override, ignoring any exported DATABASE_URL: the suite must never be
+# able to reach a real database, however the shell is set up.
+_TEST_DB_DIR = tempfile.mkdtemp(prefix="offlinebudget-tests-")
+atexit.register(shutil.rmtree, _TEST_DB_DIR, ignore_errors=True)
+os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_DIR}/test.db"
+_resolved = os.path.realpath(os.environ["DATABASE_URL"].removeprefix("sqlite:///"))
+if os.path.basename(os.path.dirname(_resolved)) == "data" and os.path.basename(_resolved) == "budget.db":
+    import pytest as _pytest
+    _pytest.exit("refusing to run tests against data/budget.db", returncode=2)
 os.environ["AMAZON_PURGE_ON_STARTUP"] = "false"
 os.environ["AMAZON_RETYPE_ON_STARTUP"] = "false"
 

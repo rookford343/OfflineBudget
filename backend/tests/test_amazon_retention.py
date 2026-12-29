@@ -223,3 +223,27 @@ def test_purge_on_startup_is_off_under_test():
     from backend.config import settings
 
     assert settings.AMAZON_PURGE_ON_STARTUP is False
+
+
+def test_purge_one_users_rematch_failure_does_not_skip_the_rest(db_session, test_user, member, monkeypatch, caplog):
+    other = models.User(username="otheruser2", hashed_password="x", display_name="Other")
+    db_session.add(other)
+    db_session.flush()
+    other_member = models.HouseholdMember(user_id=other.id, name="Sam")
+    db_session.add(other_member)
+    db_session.flush()
+    for u, m in ((test_user, member), (other, other_member)):
+        _item(db_session, u, m, _imp(db_session, u, m), "111-0000000-0000001", OLD)
+    db_session.commit()
+    seen = []
+
+    def flaky(db, user_id, *a, **k):
+        seen.append(user_id)
+        if user_id == min(test_user.id, other.id):
+            raise RuntimeError("boom Secret Widget")
+
+    monkeypatch.setattr(retention, "rematch", flaky)
+    with caplog.at_level(logging.INFO):
+        assert purge_old_amazon_data(db_session, TODAY) == (2, 0)  # no raise
+    assert sorted(seen) == sorted([test_user.id, other.id])
+    assert "Secret Widget" not in caplog.text and "1 user" in caplog.text

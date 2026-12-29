@@ -33,8 +33,15 @@ def purge_old_amazon_data(db: Session, today: date) -> tuple[int, int]:
     items_deleted = old_items.delete(synchronize_session=False)
     refunds_deleted = old_refunds.delete(synchronize_session=False)
     db.commit()
+    failed = 0
     for user_id in sorted(users):
-        rematch(db, user_id)
+        try:
+            rematch(db, user_id)
+        except Exception:  # noqa: BLE001 -- one user's failure must not skip the rest
+            db.rollback()
+            failed += 1
+    if failed:
+        logger.error("Amazon retention purge: re-match failed for %d user(s)", failed)
     if items_deleted or refunds_deleted:
         logger.info("Amazon retention purge: removed %d items and %d refunds older than %s",
                     items_deleted, refunds_deleted, cutoff)
