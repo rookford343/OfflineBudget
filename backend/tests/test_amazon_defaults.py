@@ -137,3 +137,38 @@ def test_startup_wiring_gated_and_off_under_test(monkeypatch):
     monkeypatch.setattr(main, "_run_amazon_retype", boom)
     with TestClient(main.app) as c:
         assert c.get("/api/health").status_code == 200
+
+
+def test_deleted_seeded_rule_is_never_resurrected(db_session, test_user):
+    _cats(db_session, test_user)
+    m, imp = _import(db_session, test_user)
+    T.seed_default_rules(db_session, test_user.id)  # first import: v1 + v2
+    assert test_user.amazon_rules_seeded_version == T.DEFAULT_RULES_VERSION
+    for kw in ("toy", "baby"):
+        db_session.query(models.AmazonTypeRule).filter_by(user_id=test_user.id, keyword=kw).delete()
+    db_session.commit()
+    assert T.seed_existing_users(db_session) == (0, 0)
+    T.seed_default_rules(db_session, test_user.id)
+    kws = {r.keyword for r in db_session.query(models.AmazonTypeRule)}
+    assert "toy" not in kws and "baby" not in kws
+
+
+def test_user_without_record_gets_only_new_version_once(db_session, test_user, monkeypatch):
+    cats = _cats(db_session, test_user)
+    _import(db_session, test_user)
+    assert test_user.amazon_rules_seeded_version is None
+    added, _ = T.seed_existing_users(db_session)
+    kws = {r.keyword for r in db_session.query(models.AmazonTypeRule)}
+    assert kws == {kw for by in [T._DEFAULT_RULES_BY_VERSION[2]] for k in by.values() for kw in k}
+    assert added == len(kws) and "baby" not in kws
+    db_session.query(models.AmazonTypeRule).filter_by(keyword="toy").delete()
+    db_session.commit()
+    assert T.seed_existing_users(db_session) == (0, 0)
+    # a future version adds just its own keywords, once
+    monkeypatch.setitem(T._DEFAULT_RULES_BY_VERSION, 3, {"Pets": ("leash",)})
+    monkeypatch.setattr(T, "DEFAULT_RULES_VERSION", 3)
+    assert T.seed_existing_users(db_session) == (1, 0)
+    assert T.seed_existing_users(db_session) == (0, 0)
+    leash = db_session.query(models.AmazonTypeRule).filter_by(keyword="leash").one()
+    assert leash.category_id == cats["Pets"].id
+    assert db_session.query(models.AmazonTypeRule).filter_by(keyword="toy").count() == 0

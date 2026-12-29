@@ -9,15 +9,26 @@ from backend import models
 
 GIFTS_CATEGORY = "Gifts"
 
-# Seed keyword rules: category name -> keywords (substring, case-insensitive).
-_DEFAULT_RULES: dict[str, tuple[str, ...]] = {
-    "Necessities": ("diaper", "wipes", "formula", "baby", "breastfeeding"),
-    "Home": ("paper towel", "toilet paper", "detergent", "trash bag", "dish", "storage", "organizer", "outdoor"),
-    "Shopping": ("necklace", "jewelry", "chain"),
-    "Entertainment": ("book", "kindle edition", "paperback", "hardcover", "toy", "toys", "kids", "building"),
-    "Health": ("vitamin", "supplement", "ibuprofen", "bandage"),
-    "Pets": ("dog", "cat", "pet"),
+# Seed keyword rules by version: category name -> keywords (substring,
+# case-insensitive). A user is seeded each version once (recorded on
+# users.amazon_rules_seeded_version), so a rule they delete never comes back.
+# Add new defaults as a new version and bump DEFAULT_RULES_VERSION.
+_DEFAULT_RULES_BY_VERSION: dict[int, dict[str, tuple[str, ...]]] = {
+    1: {
+        "Necessities": ("diaper", "wipes", "formula", "baby"),
+        "Home": ("paper towel", "toilet paper", "detergent", "trash bag", "dish"),
+        "Entertainment": ("book", "kindle edition", "paperback", "hardcover"),
+        "Health": ("vitamin", "supplement", "ibuprofen", "bandage"),
+        "Pets": ("dog", "cat", "pet"),
+    },
+    2: {
+        "Entertainment": ("toy", "toys", "kids", "building"),
+        "Necessities": ("breastfeeding",),
+        "Shopping": ("necklace", "jewelry", "chain"),
+        "Home": ("storage", "organizer", "outdoor"),
+    },
 }
+DEFAULT_RULES_VERSION = max(_DEFAULT_RULES_BY_VERSION)
 
 # Amazon department (lowercase) -> category name.
 _DEPARTMENT_CATEGORIES: dict[str, str] = {
@@ -193,20 +204,32 @@ def apply_rule(
     return len(targets), changed
 
 
-def seed_default_rules(db: Session, user_id: int) -> None:
-    """Create the default keyword rules whose category exists. Idempotent."""
+def seed_default_rules(db: Session, user_id: int, since: int | None = None) -> None:
+    """Create the default keyword rules (whose category exists) from versions
+    newer than `since` -- by default the user's recorded version, 0 if none --
+    then record the current version so none is ever seeded twice. A keyword the
+    user already has is left alone."""
+    user = db.get(models.User, user_id)
+    if user is None:
+        return
+    if since is None:
+        since = user.amazon_rules_seeded_version or 0
     cat_ids = _category_ids_by_name(db, user_id)
     existing = {
         r.keyword
         for r in db.query(models.AmazonTypeRule).filter(models.AmazonTypeRule.user_id == user_id)
     }
-    for cat_name, keywords in _DEFAULT_RULES.items():
-        if cat_name not in cat_ids:
+    for version, by_category in sorted(_DEFAULT_RULES_BY_VERSION.items()):
+        if version <= since:
             continue
-        for kw in keywords:
-            if kw not in existing:
-                db.add(models.AmazonTypeRule(user_id=user_id, keyword=kw, category_id=cat_ids[cat_name]))
-                existing.add(kw)
+        for cat_name, keywords in by_category.items():
+            if cat_name not in cat_ids:
+                continue
+            for kw in keywords:
+                if kw not in existing:
+                    db.add(models.AmazonTypeRule(user_id=user_id, keyword=kw, category_id=cat_ids[cat_name]))
+                    existing.add(kw)
+    user.amazon_rules_seeded_version = DEFAULT_RULES_VERSION
     db.commit()
 
 
@@ -215,14 +238,17 @@ logger = logging.getLogger(__name__)
 
 def seed_existing_users(db: Session) -> tuple[int, int]:
     """Startup step: for every user with Amazon imports, add the default rules
-    they are missing (never touching a rule for a keyword they already have),
+    from default-rule versions they haven't been seeded with (never re-adding a
+    rule they deleted, never touching one for a keyword they already have),
     then type their UNTYPED items. Typed items are never changed. Idempotent.
     Returns (rules_added, items_typed); logs only those counts."""
     user_ids = [u for (u,) in db.query(models.AmazonImport.user_id).distinct()]
     rules_added = items_typed = 0
     for user_id in sorted(user_ids):
         before = db.query(models.AmazonTypeRule).filter(models.AmazonTypeRule.user_id == user_id).count()
-        seed_default_rules(db, user_id)
+        user = db.get(models.User, user_id)
+        # A user with imports but no record got the v1 set at their first import.
+        seed_default_rules(db, user_id, since=(user.amazon_rules_seeded_version or 1) if user else 1)
         rules_added += db.query(models.AmazonTypeRule).filter(models.AmazonTypeRule.user_id == user_id).count() - before
         untyped = (
             db.query(models.AmazonOrderItem)

@@ -125,6 +125,8 @@ class User(Base):
     # means services/cushion.DEFAULT_CUSHION ($1,000). This is THE cushion: the
     # risk banner and the Wish List read it too.
     safety_cushion: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    # Highest Amazon default-rule version seeded for this user (see services/amazon/types.py).
+    amazon_rules_seeded_version: Mapped[int | None] = mapped_column(Integer)
     # How the month is meant to balance, which changes whether the Savings
     # budget is a commitment. "save_monthly": the transfer is money you intend
     # to move out, so it leaves the spendable pool. "pull_from_savings": you

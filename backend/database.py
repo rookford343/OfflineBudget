@@ -376,6 +376,7 @@ def upgrade_schema():
         "ALTER TABLE users ADD COLUMN pretax_per_paycheck NUMERIC(14,2)",
         "ALTER TABLE users ADD COLUMN tax_withholding_as_of DATE",
         "ALTER TABLE users ADD COLUMN safety_cushion NUMERIC(14,2)",
+        "ALTER TABLE users ADD COLUMN amazon_rules_seeded_version INTEGER",
         # Floating recurring expenses -- see models.py's RecurringItem.is_floating
         # and CreditCardTransaction.recurring_item_id, and
         # docs/superpowers/specs/2026-11-15-floating-recurring-expenses-design.md.
