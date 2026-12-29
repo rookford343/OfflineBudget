@@ -180,7 +180,7 @@ def confirm_amazon(
                 order_id=it.order_id, line_no=it.line_no, order_date=it.order_date,
                 ship_date=it.ship_date, asin=it.asin, product_name=it.product_name,
                 quantity=it.quantity, item_total=it.item_total, payment_last4=it.payment_last4,
-                department=it.department, shipped_elsewhere=it.shipped_elsewhere,
+                department=it.department, shipped_elsewhere=bool(it.shipped_elsewhere),
             )
             db.add(row)
             added.append(row)
@@ -189,9 +189,10 @@ def confirm_amazon(
             row.asin = it.asin
             row.item_total = it.item_total
             row.department = it.department
-            row.shipped_elsewhere = it.shipped_elsewhere
+            if it.shipped_elsewhere is not None:
+                row.shipped_elsewhere = it.shipped_elsewhere
             updated += 1
-        elif row.shipped_elsewhere != it.shipped_elsewhere:
+        elif it.shipped_elsewhere is not None and row.shipped_elsewhere != it.shipped_elsewhere:
             # Re-import of an already-stored line: pick up gift detection.
             row.shipped_elsewhere = it.shipped_elsewhere
             updated += 1

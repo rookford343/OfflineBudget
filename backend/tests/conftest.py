@@ -11,12 +11,18 @@ import tempfile
 _TEST_DB_DIR = tempfile.mkdtemp(prefix="offlinebudget-tests-")
 atexit.register(shutil.rmtree, _TEST_DB_DIR, ignore_errors=True)
 os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_DIR}/test.db"
-_resolved = os.path.realpath(os.environ["DATABASE_URL"].removeprefix("sqlite:///"))
-if os.path.basename(os.path.dirname(_resolved)) == "data" and os.path.basename(_resolved) == "budget.db":
-    import pytest as _pytest
-    _pytest.exit("refusing to run tests against data/budget.db", returncode=2)
 os.environ["AMAZON_PURGE_ON_STARTUP"] = "false"
 os.environ["AMAZON_RETYPE_ON_STARTUP"] = "false"
+
+# Tripwire: the engine the suite will really use must not be the live database.
+from pathlib import Path  # noqa: E402
+from backend.database import engine as _engine  # noqa: E402
+
+_REPO = Path(__file__).resolve().parents[2]
+_LIVE = {(_REPO / "data" / "budget.db").resolve(), (_REPO / "backend" / "data" / "budget.db").resolve()}
+if Path(_engine.url.database).resolve() in _LIVE:
+    import pytest as _pytest
+    _pytest.exit("refusing to run tests against the live data/budget.db", returncode=2)
 
 from decimal import Decimal
 import pytest

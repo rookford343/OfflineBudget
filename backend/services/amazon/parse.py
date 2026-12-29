@@ -355,17 +355,15 @@ def _parse_refunds(index, reader, counter: _Counter, refunds: list[ParsedRefund]
 
 def _parse_returns(index, reader, counter: _Counter) -> None:
     """Return Requests.csv: which ASINs came back per order. Used only to fill
-    in refund rows that carry no ASIN of their own."""
+    in refund rows that carry no ASIN of their own. Optional enrichment: its rows
+    are not counted as read or skipped."""
     c_order = _require(index, ORDER_ID, "Order ID")
     c_asin = _require(index, ASIN, "ASIN")
     for row in _rows(reader, counter):
-        counter.read_row()
         order_id = _cell(row, c_order)
         asin = _clean_asin(_cell(row, c_asin))
-        if not order_id or len(order_id) > MAX_ORDER_ID or asin is None:
-            counter.rows_skipped += 1
-            continue
-        counter.returned_asins.setdefault(order_id, set()).add(asin)
+        if order_id and len(order_id) <= MAX_ORDER_ID and asin is not None:
+            counter.returned_asins.setdefault(order_id, set()).add(asin)
 
 
 def _fill_refund_asins(refunds: list[ParsedRefund], returned: dict[str, set[str]]) -> list[ParsedRefund]:
@@ -432,8 +430,11 @@ def _parse_zip(content: bytes, counter: _Counter, items: list, refunds: list) ->
             if len(data) > MAX_MEMBER_BYTES:
                 raise AmazonParseError("A file inside this ZIP is too large.")
             if kind == "returns":
-                index, reader = _read_table(data)
-                _parse_returns(index, reader, counter)
+                try:  # optional enrichment: a bad file must not abort the import
+                    index, reader = _read_table(data)
+                    _parse_returns(index, reader, counter)
+                except AmazonParseError:
+                    pass
             else:
                 _parse_csv(data, counter, items, refunds)
 

@@ -205,3 +205,13 @@ def test_item_listings_expose_flag(client, member, db_session, test_user):
     assert sum(1 for i in untyped if i["shipped_elsewhere"]) == 1
     month = client.get("/amazon/items", params={"month": "2026-12"}).json()
     assert sum(1 for i in month if i["shipped_elsewhere"]) == 1
+
+
+def test_old_client_without_flag_cannot_reset_it(client, member, db_session, test_user):
+    pv = _preview(client, member, _file(*([HOME] * 19 + [OTHER])))
+    _confirm(client, member, pv)
+    for i in pv["items"]:
+        i.pop("shipped_elsewhere")  # an older client never sends the field
+    _confirm(client, member, pv)
+    rows = db_session.query(models.AmazonOrderItem).order_by(models.AmazonOrderItem.line_no).all()
+    assert rows[-1].shipped_elsewhere is True

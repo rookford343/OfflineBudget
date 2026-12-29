@@ -3167,7 +3167,8 @@ class AmazonItemIn(BaseModel):
     item_total: Decimal = Field(ge=Decimal("-1000000000"), le=Decimal("1000000000"))
     payment_last4: Optional[str] = Field(default=None, max_length=4)
     department: Optional[str] = Field(default=None, max_length=64)
-    shipped_elsewhere: bool = False
+    # None = the client doesn't know (older client): never overwrites a stored flag.
+    shipped_elsewhere: Optional[bool] = None
 
 
 class AmazonRefundIn(BaseModel):

@@ -71,3 +71,24 @@ def test_return_file_alone_is_not_an_order_file():
         zf.writestr("Return Requests.csv", _returns("B0RETURN01,111-0000000-0000001,T,X,UPS"))
     with pytest.raises(AmazonParseError):
         parse_export(buf.getvalue(), "x.zip")
+
+
+def _zip_with_returns_blob(blob: str) -> bytes:
+    return _zip(blob)
+
+
+def test_wrong_header_return_requests_does_not_abort_import():
+    items, refunds, meta = parse_export(_zip_with_returns_blob("Foo,Bar\n1,2\n"), "x.zip")
+    assert len(items) == 1 and [r.asin for r in refunds] == [None, None]
+
+
+def test_empty_return_requests_does_not_abort_import():
+    items, refunds, meta = parse_export(_zip_with_returns_blob(""), "x.zip")
+    assert len(items) == 1 and [r.asin for r in refunds] == [None, None]
+
+
+def test_return_request_rows_are_not_counted_as_read_or_skipped():
+    _, _, base = parse_export(_zip(None), "x.zip")
+    rows = ["B0RETURN01,111-0000000-0000001,T,X,UPS", ",,,,"]
+    _, _, with_returns = parse_export(_zip(_returns(*rows)), "x.zip")
+    assert (with_returns.rows_read, with_returns.rows_skipped) == (base.rows_read, base.rows_skipped)
