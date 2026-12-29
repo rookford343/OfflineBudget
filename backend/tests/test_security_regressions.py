@@ -8,6 +8,7 @@ now refuses or neutralizes it.
     swallowed, and never breaks the request it was auditing.
   - bonus plans: another user's plan or item is 404, never readable or editable.
   - bonus allocation: another user's account in the allocation steps is 404, and nothing is saved.
+  - bonus allocation keep step: another user's account is 404 (save and preview), a non-checking account is 422.
   - checking level: another user's account (read, topped up, topped up from,
     or swept to) is 404, and no rule is saved.
   - plaid token in responses: the Plaid access token never appears in any
@@ -351,6 +352,44 @@ def test_bonus_allocation_is_user_scoped(db_session):
     }
     assert client(owner).put("/bonus-plans/allocation", json=shortfall_body).status_code == 404
     assert client(owner).get("/bonus-plans/allocation").json()["shortfall_account_id"] is None
+
+
+def test_bonus_keep_step_refuses_foreign_and_non_checking_accounts(db_session):
+    """A keep step on another user's account is 404 on both save and preview
+    (nothing saved), and on the caller's own non-checking account it is 422:
+    the money a keep step holds stays in the bonus's checking account."""
+    from decimal import Decimal
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend import models
+    from backend.dependencies import get_current_user
+    from backend.routers import bonus_plans as bonus_router
+
+    def client(user):
+        app = FastAPI()
+        app.include_router(bonus_router.router)
+        app.dependency_overrides[bonus_router.get_db] = lambda: db_session
+        app.dependency_overrides[get_current_user] = lambda: user
+        return TestClient(app)
+
+    owner = models.User(username="bk-owner", hashed_password="x", display_name="O")
+    other = models.User(username="bk-other", hashed_password="x", display_name="X")
+    db_session.add_all([owner, other])
+    db_session.flush()
+    foreign = models.Account(user_id=other.id, name="Other's Checking", type=models.AccountType.checking,
+                             current_balance=Decimal("1"))
+    savings = models.Account(user_id=owner.id, name="Savings", type=models.AccountType.savings,
+                             current_balance=Decimal("1"))
+    db_session.add_all([foreign, savings])
+    db_session.commit()
+
+    foreign_body = {"steps": [{"account_id": foreign.id, "kind": "keep"}]}
+    assert client(owner).put("/bonus-plans/allocation", json=foreign_body).status_code == 404
+    assert client(owner).post("/bonus-plans/allocation/preview", json=foreign_body).status_code == 404
+    savings_body = {"steps": [{"account_id": savings.id, "kind": "keep"}]}
+    assert client(owner).put("/bonus-plans/allocation", json=savings_body).status_code == 422
+    assert client(owner).post("/bonus-plans/allocation/preview", json=savings_body).status_code == 422
+    assert client(owner).get("/bonus-plans/allocation").json()["steps"] == []
 
 
 def test_checking_level_is_user_scoped(db_session):

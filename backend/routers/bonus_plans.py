@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend import models, schemas
 from backend.database import SessionLocal
 from backend.dependencies import get_current_user
+from backend.services.bonus_allocation import draft_allocation, next_payout_preview
 from backend.services.bonus_plans import refresh_item_amounts, upcoming_payouts
 
 router = APIRouter(prefix="/bonus-plans", tags=["bonus-plans"])
@@ -86,6 +88,16 @@ def _own_account(db: Session, user: models.User, account_id: int) -> models.Acco
     return account
 
 
+def _check_allocation_accounts(db: Session, user: models.User, body: schemas.BonusAllocationIn) -> None:
+    for step in body.steps:
+        account = _own_account(db, user, step.account_id)
+        if step.kind == "keep" and account.type != models.AccountType.checking:
+            # The money a keep step holds stays in the bonus's own account.
+            raise HTTPException(status_code=422, detail="A keep step must use a checking account")
+    if body.shortfall_account_id is not None:
+        _own_account(db, user, body.shortfall_account_id)
+
+
 def _allocation_out(db: Session, user_id: int) -> schemas.BonusAllocationOut:
     # Takes a plain user_id and re-queries everything through `db` rather
     # than reading off a `user` object -- get_current_user resolves through
@@ -141,13 +153,33 @@ def get_allocation(db: Session = Depends(get_db), user: models.User = Depends(ge
     return _allocation_out(db, user.id)
 
 
+@router.post("/allocation/preview", response_model=Optional[schemas.BonusPreviewOut])
+def preview_allocation(body: schemas.BonusAllocationIn, db: Session = Depends(get_db),
+                       user: models.User = Depends(get_current_user)):
+    """The next bonus payout split as the forecast will split it, sized from
+    the unsaved settings in the body (nothing is written). A POST only
+    because it carries the draft."""
+    _check_allocation_accounts(db, user, body)
+    with draft_allocation(db, body):
+        preview = next_payout_preview(db, user)
+    if preview is None:
+        return None
+    keep = None
+    if preview.keep is not None:
+        keep = schemas.BonusPreviewKeep(
+            account_id=preview.keep.account_id, amount=preview.keep.amount,
+            low_amount=preview.keep.low_amount, low_date=preview.keep.low_date,
+        )
+    return schemas.BonusPreviewOut(
+        date=preview.date, total=preview.total, stays=preview.stays, keep=keep,
+        legs=[schemas.BonusPreviewLeg(account_id=a, amount=amt) for a, amt in preview.legs],
+    )
+
+
 @router.put("/allocation", response_model=schemas.BonusAllocationOut)
 def update_allocation(body: schemas.BonusAllocationIn, db: Session = Depends(get_db),
                       user: models.User = Depends(get_current_user)):
-    for step in body.steps:
-        _own_account(db, user, step.account_id)
-    if body.shortfall_account_id is not None:
-        _own_account(db, user, body.shortfall_account_id)
+    _check_allocation_accounts(db, user, body)
 
     # Everything below goes through `db` (this router's own session), using
     # only the scalar user.id off the get_current_user object -- see

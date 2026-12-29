@@ -414,16 +414,19 @@ class BonusAllocationStep(Base):
     """One step in the waterfall that moves part of a landed bonus straight
     to savings accounts, same day (services/bonus_allocation.py). `kind` is
     "fixed" (value = a dollar amount), "percent" (value = a percent of the
-    bonus), or "rest" (value is null -- whatever remains). `position` orders
-    the waterfall; `round_to`, when set, floors the step's amount to a
-    multiple of it."""
+    bonus), "rest" (value is null -- whatever remains), or "keep" (money that
+    stays in `account_id`, the source account: enough to cover that account's
+    forecast low until the next bonus; value = optional extra dollar floor on
+    top of the cushion, round_to rounds UP, default 1,000). `position` orders
+    the waterfall; `round_to`, when set, floors a step's amount to a multiple
+    of it."""
     __tablename__ = "bonus_allocation_steps"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     account_id: Mapped[int] = mapped_column(Integer, ForeignKey("accounts.id"), nullable=False)
-    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # "fixed" | "percent" | "rest"
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # "fixed" | "percent" | "rest" | "keep"
     value: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     round_to: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
 

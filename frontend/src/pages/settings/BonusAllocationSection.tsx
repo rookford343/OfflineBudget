@@ -3,7 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accountsApi, bonusPlansApi } from "../../api";
 import { fmt, fmtDate } from "../../lib/utils";
 import { AccountOptions } from "../../lib/selectOptions";
-import { describeSplit, splitBonus, type AllocationStep, type AllocationStepKind } from "../../lib/bonusSplit";
+import {
+  describePayoutPreview, describeSplit, splitBonus,
+  type AllocationStep, type AllocationStepKind, type PayoutPreview,
+} from "../../lib/bonusSplit";
+import { maskMoneyText } from "../../lib/maskMoney";
+import { useDebouncedValue } from "../../lib/useDebouncedValue";
+import { useBalancesHidden } from "../../store/balanceVisibility";
 import { ChevronUp, ChevronDown, Plus, Trash2 } from "lucide-react";
 
 type StepDraft = {
@@ -19,6 +25,7 @@ const KIND_LABELS: Record<AllocationStepKind, string> = {
   fixed: "Fixed $",
   percent: "% of bonus",
   rest: "The rest",
+  keep: "Keep in checking (cover the low until next bonus)",
 };
 
 /** "When a bonus lands": an ordered list of steps that move part of each
@@ -37,6 +44,7 @@ export default function BonusAllocationSection() {
   const [shortfallAccountId, setShortfallAccountId] = useState("");
   const [shortfallRoundTo, setShortfallRoundTo] = useState("");
   const [saved, setSaved] = useState(false);
+  const balancesHidden = useBalancesHidden();
 
   useEffect(() => {
     if (allocation) {
@@ -79,9 +87,21 @@ export default function BonusAllocationSection() {
   const updateStep = (idx: number, patch: Partial<StepDraft>) =>
     setSteps((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
 
+  const isChecking = (a: any) => a.type === "checking";
+  const checkingAccounts = accounts.filter(isChecking);
+
   const changeKind = (idx: number, kind: AllocationStepKind) =>
     setSteps((prev) => {
-      const next = prev.map((s, i) => (i === idx ? { ...s, kind, value: kind === "rest" ? "" : s.value } : s));
+      const next = prev.map((s, i) => {
+        if (i !== idx) return s;
+        const patch: Partial<StepDraft> = { kind, value: kind === "rest" ? "" : s.value };
+        if (kind === "keep") {
+          // The money stays where the bonus lands: a checking account.
+          const current = checkingAccounts.find((a: any) => String(a.id) === s.account_id);
+          if (!current && checkingAccounts.length > 0) patch.account_id = String(checkingAccounts[0].id);
+        }
+        return { ...s, ...patch };
+      });
       if (kind === "rest") {
         // A rest step always stays last -- move it there now rather than
         // only rejecting it on save.
@@ -118,7 +138,41 @@ export default function BonusAllocationSection() {
       return next;
     });
 
+  // A keep step's reserve comes from the server's forecast, so a draft with
+  // one is previewed by the backend (nothing is saved); every other draft is
+  // previewed instantly in the browser.
+  const hasKeep = steps.some((s) => s.kind === "keep" && s.account_id);
+  // Debounce a string, not the object: a fresh object every render would
+  // re-arm the debounce forever.
+  const draftJson = useDebouncedValue(
+    JSON.stringify({
+      steps: steps
+        .filter((s) => s.account_id)
+        .map((s) => ({
+          account_id: parseInt(s.account_id),
+          kind: s.kind,
+          value: s.kind === "rest" ? null : s.value || null,
+          round_to: s.round_to || null,
+        })),
+      shortfall_account_id: shortfallAccountId ? parseInt(shortfallAccountId) : null,
+      shortfall_round_to: shortfallRoundTo || null,
+    }),
+    400,
+  );
+  const { data: serverPreview } = useQuery<PayoutPreview | null>({
+    queryKey: ["bonus-allocation-preview", draftJson],
+    queryFn: () => bonusPlansApi.previewAllocation(JSON.parse(draftJson)),
+    enabled: hasKeep,
+    placeholderData: (prev) => prev,
+    retry: false,
+  });
+
   const preview = useMemo(() => {
+    if (hasKeep) {
+      if (!serverPreview) return null;
+      const nameOf = (id: number) => accounts.find((a: any) => a.id === id)?.name ?? "that account";
+      return { date: serverPreview.date, text: describePayoutPreview(serverPreview, nameOf, fmt, fmtDate) };
+    }
     const upcoming = plans.map((p: any) => p.upcoming?.[0]).filter((u: any) => u && u.net != null);
     if (upcoming.length === 0) return null;
     const total = upcoming.reduce((sum: number, u: any) => sum + Number(u.net), 0);
@@ -135,19 +189,21 @@ export default function BonusAllocationSection() {
     const legs = splitBonus(total, liveSteps, shortfallId, shortfallRoundTo || null);
     const nameOf = (id: number) => accounts.find((a: any) => a.id === id)?.name ?? "that account";
     return { date, text: describeSplit(total, legs, nameOf, fmt) };
-  }, [plans, steps, shortfallAccountId, shortfallRoundTo, accounts]);
+  }, [plans, steps, shortfallAccountId, shortfallRoundTo, accounts, hasKeep, serverPreview]);
 
   return (
     <div className="space-y-3 pt-6 mt-6 border-t border-gray-100 dark:border-gray-800">
       <h3 className="font-semibold text-gray-900 dark:text-gray-100">When a bonus lands</h3>
       <p className="text-xs text-gray-500 dark:text-gray-400">
         Move part of each bonus from checking to savings accounts on the payout day. For example: "$25,000 to Money
-        Market, the rest to Savings rounded down to $1,000. Anything left stays in checking."
+        Market, enough to stay in checking to cover the low until the next bonus, the rest to Savings rounded down to
+        $1,000. Anything left stays in checking."
       </p>
 
       <div className="space-y-2 max-w-2xl">
         {steps.map((step, idx) => {
           const isRest = step.kind === "rest";
+          const isKeep = step.kind === "keep";
           const nextIsRest = steps[idx + 1]?.kind === "rest";
           return (
             <div key={idx} className="flex flex-wrap items-center gap-2">
@@ -157,22 +213,23 @@ export default function BonusAllocationSection() {
                 onChange={(e) => updateStep(idx, { account_id: e.target.value })}
               >
                 <option value="">Choose an account…</option>
-                <AccountOptions accounts={accounts} />
+                <AccountOptions accounts={accounts} filter={isKeep ? isChecking : undefined} />
               </select>
               <select
-                className="input w-32"
+                className="input w-auto max-w-full"
                 value={step.kind}
                 onChange={(e) => changeKind(idx, e.target.value as AllocationStepKind)}
               >
                 <option value="fixed">{KIND_LABELS.fixed}</option>
                 <option value="percent">{KIND_LABELS.percent}</option>
+                <option value="keep">{KIND_LABELS.keep}</option>
                 {(!hasRestElsewhere(idx) || isRest) && <option value="rest">{KIND_LABELS.rest}</option>}
               </select>
               {!isRest && (
                 <input
                   type="number"
                   className="input w-28"
-                  placeholder={step.kind === "percent" ? "%" : "$"}
+                  placeholder={step.kind === "percent" ? "%" : isKeep ? "Extra $ (optional)" : "$"}
                   value={step.value}
                   onChange={(e) => updateStep(idx, { value: e.target.value })}
                 />
@@ -180,7 +237,7 @@ export default function BonusAllocationSection() {
               <input
                 type="number"
                 className="input w-32"
-                placeholder="Round down to $"
+                placeholder={isKeep ? "Round up to $ (1,000)" : "Round down to $"}
                 value={step.round_to}
                 onChange={(e) => updateStep(idx, { round_to: e.target.value })}
               />
@@ -236,7 +293,7 @@ export default function BonusAllocationSection() {
 
       {preview && (
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Next bonus ({fmtDate(preview.date)}): {preview.text}
+          Next bonus ({fmtDate(preview.date)}): {maskMoneyText(balancesHidden, preview.text)}
         </p>
       )}
 

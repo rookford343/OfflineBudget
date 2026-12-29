@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { describeSplit, splitBonus, type AllocationStep } from "../src/lib/bonusSplit";
+import { describePayoutPreview, describeSplit, splitBonus, type AllocationStep } from "../src/lib/bonusSplit";
 
 const fixed = (account_id: number, value: string, round_to: string | null = null): AllocationStep =>
   ({ account_id, kind: "fixed", value, round_to });
@@ -85,5 +85,46 @@ describe("describeSplit", () => {
 
   test("no steps configured at all: everything stays in checking", () => {
     expect(describeSplit(1000, [], nameOf, fmt)).toBe("$1000.00 stays in checking.");
+  });
+});
+
+describe("keep steps and the server preview", () => {
+  const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+  const day = (d: string) => (d === "2027-09-25" ? "Sep 25, 2027" : d);
+  const names = (id: number) => (id === 1 ? "Money Market" : "Savings");
+
+  test("the client mirror holds nothing back for a keep step", () => {
+    const steps: AllocationStep[] = [fixed(1, "5000"), { account_id: 9, kind: "keep", value: null, round_to: "1000" }, rest(2, "1000")];
+    expect(splitBonus(14000, steps, null, null)).toEqual([
+      { account_id: 1, amount: 5000 },
+      { account_id: 2, amount: 9000 },
+    ]);
+  });
+
+  test("the sentence names the kept amount and the low it covers", () => {
+    const text = describePayoutPreview(
+      {
+        date: "2027-04-15", total: "14000.00",
+        legs: [{ account_id: 1, amount: "5000.00" }, { account_id: 2, amount: "4000.00" }],
+        keep: { account_id: 9, amount: "4000.00", low_amount: "-4245.51", low_date: "2027-09-25" },
+        stays: "5000.00",
+      },
+      names, money, day,
+    );
+    expect(text).toBe(
+      "$5,000.00 to Money Market, $4,000.00 to Savings, $4,000.00 stays in checking to cover the low of \u2212$4,245.51 on Sep 25, 2027, $1,000.00 stays in checking.",
+    );
+  });
+
+  test("a keep step with no reserve says nothing extra is kept", () => {
+    const text = describePayoutPreview(
+      {
+        date: "2027-04-15", total: "9000.00", legs: [{ account_id: 1, amount: "9000.00" }],
+        keep: { account_id: 9, amount: "0.00", low_amount: "3500.00", low_date: "2027-09-25" },
+        stays: "0.00",
+      },
+      names, money, day,
+    );
+    expect(text).toBe("$9,000.00 to Money Market, nothing extra is kept, since the low of $3,500.00 on Sep 25, 2027 stays above your cushion.");
   });
 });

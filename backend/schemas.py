@@ -2988,15 +2988,15 @@ class BonusPlanOut(BaseModel):
 
 class BonusAllocationStepIn(BaseModel):
     account_id: int
-    kind: str  # "fixed" | "percent" | "rest"
+    kind: str  # "fixed" | "percent" | "rest" | "keep"
     value: Optional[Decimal] = None
     round_to: Optional[Decimal] = None
 
     @field_validator("kind")
     @classmethod
     def kind_valid(cls, v: str) -> str:
-        if v not in ("fixed", "percent", "rest"):
-            raise ValueError("kind must be one of fixed, percent, rest")
+        if v not in ("fixed", "percent", "rest", "keep"):
+            raise ValueError("kind must be one of fixed, percent, rest, keep")
         return v
 
     @field_validator("round_to")
@@ -3014,6 +3014,11 @@ class BonusAllocationStepIn(BaseModel):
         elif self.kind == "percent":
             if self.value is None or not (Decimal("0") < self.value <= Decimal("100")):
                 raise ValueError("a percent step needs a value between 0 and 100")
+        elif self.kind == "keep":
+            # value is an optional extra dollar floor on top of the cushion;
+            # round_to is the round-UP increment.
+            if self.value is not None and self.value < 0:
+                raise ValueError("a keep step's extra floor can't be negative")
         elif self.value is not None:  # rest
             raise ValueError("a rest step must have a null value")
         return self
@@ -3039,6 +3044,8 @@ class BonusAllocationIn(BaseModel):
             raise ValueError("at most one rest step is allowed")
         if rest_positions and rest_positions[0] != len(v) - 1:
             raise ValueError("a rest step must be the last step")
+        if sum(1 for s in v if s.kind == "keep") > 1:
+            raise ValueError("at most one keep step is allowed")
         return v
 
 
@@ -3046,6 +3053,27 @@ class BonusAllocationOut(BaseModel):
     steps: list[BonusAllocationStepIn]
     shortfall_account_id: Optional[int]
     shortfall_round_to: Optional[Decimal]
+
+
+class BonusPreviewLeg(BaseModel):
+    account_id: int
+    amount: Decimal
+
+
+class BonusPreviewKeep(BaseModel):
+    account_id: int
+    amount: Decimal  # what stays in the account to cover the low
+    low_amount: Optional[Decimal] = None  # the forecast low it covers
+    low_date: Optional[date_type] = None
+
+
+class BonusPreviewOut(BaseModel):
+    """The next bonus payout split as the forecast will split it."""
+    date: date_type
+    total: Decimal
+    legs: list[BonusPreviewLeg]
+    keep: Optional[BonusPreviewKeep] = None
+    stays: Decimal  # everything left in the source account, keep included
 
 
 # ── Change history ────────────────────────────────────────────────────────────

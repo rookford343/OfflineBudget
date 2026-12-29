@@ -5,7 +5,7 @@ means (not refactors that keep every figure identical), and add a matching
 `- vN:` line to the "Calculation changelog" in docs/architecture.md.
 """
 
-CALC_VERSION: int = 26
+CALC_VERSION: int = 27
 
 # Copied from the "Calculation changelog" in docs/architecture.md (a test keeps
 # them equal); change history quotes it when a figure moved because the rules did.
@@ -36,4 +36,5 @@ CALC_CHANGELOG: dict[int, str] = {
     24: "a pending card-payment debit that pays the previous statement (the card shows a matching payment credit, with no posted debit of its own, dated on or before the close of the statement `balance_due` holds) no longer reduces that statement's locked payment or the next estimate; it still comes off checking today.",
     25: "a statement entered by hand after its close is no longer erased by a sync that still reports the previous statement: balance_due, its entry time and the due date stay until the provider reports the newer statement.",
     26: "an entered statement amount on a card-paid bill now counts in that card's cycle estimate and subscription fallback (it already counted in Leftover and the card add-back), so the card payment moves by exactly the difference from the modelled amount.",
+    27: "a bonus allocation \"keep\" step holds back part of a landed bonus in checking: enough to cover the forecast's low from the payout until the next bonus into that account, plus the cushion, rounded up; the steps after it (the rest) get what is left.",
 }

@@ -6,18 +6,29 @@ split_bonus() is the pure waterfall math; allocation_transfers() walks every
 BonusPlan to find payouts in a window and groups+splits them per source
 account/date. forecast_engine.py injects the result into the day walk the
 same way it injects PlannedTransfer rows.
+
+A "keep" step reserves part of the bonus in the source account: enough to
+cover that account's forecast low from the payout until the next bonus into
+it. The reserve is sized by a dry-run forecast (_keep_sizing) and handed to
+split_bonus as a plain mapping, so split_bonus stays pure.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
-from decimal import ROUND_FLOOR, Decimal
+from datetime import date, timedelta
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from backend import models
 
 CENT = Decimal("0.01")
+KEEP_DEFAULT_ROUND_TO = Decimal("1000")
+# How far past a payout to scan for "the next bonus into this account", and
+# the look-ahead used when there is none.
+_NEXT_PAYOUT_SCAN_DAYS = 400
+_NO_NEXT_PAYOUT_DAYS = 365
 
 
 def round_down(amount: Decimal, to: Decimal | None) -> Decimal:
@@ -30,23 +41,42 @@ def round_down(amount: Decimal, to: Decimal | None) -> Decimal:
     return amount.quantize(CENT, rounding=ROUND_FLOOR)
 
 
-def split_bonus(
+def round_up(amount: Decimal, to: Decimal | None) -> Decimal:
+    """Ceil `amount` to a multiple of `to` (KEEP_DEFAULT_ROUND_TO when `to`
+    is unset or not positive)."""
+    step = to if to is not None and to > 0 else KEEP_DEFAULT_ROUND_TO
+    return ((amount / step).to_integral_value(rounding=ROUND_CEILING) * step).quantize(CENT)
+
+
+def waterfall(
     total: Decimal,
     steps: list,
     shortfall_account_id: int | None,
     shortfall_round_to: Decimal | None,
-) -> list[tuple[int, Decimal]]:
-    """Waterfall `total` across `steps` (in position order), returning
-    (account_id, amount) pairs. Whatever isn't moved stays in checking."""
+    keep_reserves: dict[int, Decimal] | None = None,
+) -> tuple[list[tuple[int, Decimal]], dict[int, Decimal]]:
+    """The waterfall behind split_bonus: (account_id, amount) legs plus how
+    much each keep step actually held back (step id -> amount)."""
+    keep_reserves = keep_reserves or {}
+    # The shortfall rule is about the fixed amounts only: a keep step never
+    # makes a bonus "short".
     fixed_needed = sum((s.value for s in steps if s.kind == "fixed"), Decimal("0"))
 
     if total < fixed_needed and shortfall_account_id is not None:
         amt = round_down(total, shortfall_round_to)
-        return [(shortfall_account_id, amt)] if amt > 0 else []
+        return ([(shortfall_account_id, amt)] if amt > 0 else []), {}
 
     results: list[tuple[int, Decimal]] = []
+    kept: dict[int, Decimal] = {}
     remaining = total
     for s in steps:
+        if s.kind == "keep":
+            # Stays in the source account: capped at what is left at this
+            # position, never a transfer.
+            held = min(keep_reserves.get(getattr(s, "id", None), Decimal("0")), remaining)
+            remaining -= held
+            kept[getattr(s, "id", None)] = held
+            continue
         if s.kind == "fixed":
             amt = round_down(min(s.value, remaining), s.round_to)
         elif s.kind == "percent":
@@ -58,7 +88,21 @@ def split_bonus(
         if amt == 0:
             continue
         results.append((s.account_id, amt))
-    return results
+    return results, kept
+
+
+def split_bonus(
+    total: Decimal,
+    steps: list,
+    shortfall_account_id: int | None,
+    shortfall_round_to: Decimal | None,
+    keep_reserves: dict[int, Decimal] | None = None,
+) -> list[tuple[int, Decimal]]:
+    """Waterfall `total` across `steps` (in position order), returning
+    (account_id, amount) pairs. Whatever isn't moved stays in checking.
+    `keep_reserves` maps a keep step's id to the amount it holds back (sized
+    by allocation_transfers; this function stays pure)."""
+    return waterfall(total, steps, shortfall_account_id, shortfall_round_to, keep_reserves)[0]
 
 
 @dataclass(frozen=True)
@@ -70,35 +114,105 @@ class AllocationTransfer:
     from_name: str
 
 
-def allocation_transfers(
-    db: Session, user: models.User, start: date, end: date,
-    override_map: dict[int, Decimal] | None = None,
-) -> dict[date, list[AllocationTransfer]]:
-    """Every bonus payout in [start, end], grouped by (shifted payout date,
-    source account) and split per the user's steps/shortfall settings.
+@dataclass(frozen=True)
+class KeepSizing:
+    reserve: Decimal  # uncapped; the waterfall caps it at what remains
+    low_amount: Decimal | None
+    low_date: date | None
 
-    `override_map` is forecast_engine.build_forecast's own recurring_item_id
-    -> amount_delta map (scenario overrides) -- passed through so a scenario
-    that changes a bonus's amount changes what gets split too, instead of
-    this always splitting the real, unmodified net."""
-    # Deferred imports -- forecast_engine.py imports this module at call time
-    # (to splice the result into its day walk), so importing it back at
-    # module scope here would be a circular import.
-    from backend.services.bonus_plans import bonus_gross, bonus_net, is_bonus_shaped, payout_date, plans_by_item
-    from backend.services.forecast_engine import _adjust_for_weekend
 
-    override_map = override_map or {}
+@dataclass(frozen=True)
+class KeepInfo:
+    account_id: int
+    amount: Decimal  # what the waterfall really held back
+    low_amount: Decimal | None
+    low_date: date | None
 
-    steps = (
-        db.query(models.BonusAllocationStep)
-        .filter(models.BonusAllocationStep.user_id == user.id)
-        .order_by(models.BonusAllocationStep.position)
-        .all()
-    )
-    shortfall_account_id = user.bonus_shortfall_account_id
-    shortfall_round_to = user.bonus_shortfall_round_to
+
+@dataclass(frozen=True)
+class PayoutPreview:
+    date: date
+    total: Decimal
+    legs: list[tuple[int, Decimal]]
+    keep: KeepInfo | None
+    stays: Decimal  # everything left in the source account, keep included
+    source_account_id: int
+
+
+@dataclass(frozen=True)
+class _Config:
+    steps: list
+    shortfall_account_id: int | None
+    shortfall_round_to: Decimal | None
+    accounts: dict[int, models.Account]
+
+    @property
+    def signature(self) -> tuple:
+        return (
+            tuple((s.kind, s.account_id, s.value, s.round_to) for s in self.steps),
+            self.shortfall_account_id, self.shortfall_round_to,
+        )
+
+
+# ── Memo for keep sizing ──────────────────────────────────────────────────
+# build_forecast calls allocation_transfers on every walk (bridges and every
+# account's year views included) and each keep sizing is itself a full
+# forecast walk. The reserve is memoized per (user, payout date, source
+# account, config) on the Session, and dropped on any write through it.
+
+_CACHE_KEY = "bonus_keep_sizing"
+_DRAFT_KEY = "bonus_allocation_draft"
+
+
+def _drop_cache(session, *_args, **_kwargs) -> None:
+    session.info.pop(_CACHE_KEY, None)
+
+
+event.listen(Session, "after_flush", _drop_cache)
+event.listen(Session, "after_commit", _drop_cache)
+event.listen(Session, "after_rollback", _drop_cache)
+event.listen(Session, "after_bulk_update", lambda ctx: _drop_cache(ctx.session))
+event.listen(Session, "after_bulk_delete", lambda ctx: _drop_cache(ctx.session))
+
+
+class draft_allocation:
+    """Context manager: allocate with an unsaved draft (a schemas.BonusAllocationIn)
+    instead of the stored steps, for the settings preview. Writes nothing."""
+
+    def __init__(self, db: Session, draft) -> None:
+        self.db, self.draft = db, draft
+
+    def __enter__(self):
+        self.db.info[_DRAFT_KEY] = self.draft
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.db.info.pop(_DRAFT_KEY, None)
+
+
+def _load_config(db: Session, user: models.User) -> _Config | None:
+    draft = db.info.get(_DRAFT_KEY)
+    if draft is not None:
+        steps = [
+            models.BonusAllocationStep(
+                id=i + 1, user_id=user.id, position=i, account_id=s.account_id,
+                kind=s.kind, value=s.value, round_to=s.round_to,
+            )
+            for i, s in enumerate(draft.steps)
+        ]
+        shortfall_account_id = draft.shortfall_account_id
+        shortfall_round_to = draft.shortfall_round_to
+    else:
+        steps = (
+            db.query(models.BonusAllocationStep)
+            .filter(models.BonusAllocationStep.user_id == user.id)
+            .order_by(models.BonusAllocationStep.position)
+            .all()
+        )
+        shortfall_account_id = user.bonus_shortfall_account_id
+        shortfall_round_to = user.bonus_shortfall_round_to
     if not steps and shortfall_account_id is None:
-        return {}
+        return None
 
     # Active accounts only -- a step, the shortfall account, or a bonus
     # item's own account that's been deactivated since is skipped below
@@ -113,7 +227,21 @@ def allocation_transfers(
         shortfall_account_id = None
         shortfall_round_to = None
     if not steps and shortfall_account_id is None:
-        return {}
+        return None
+    return _Config(steps, shortfall_account_id, shortfall_round_to, accounts)
+
+
+def _collect_groups(
+    db: Session, user: models.User, accounts: dict[int, models.Account],
+    start: date, end: date, override_map: dict[int, Decimal],
+) -> dict[tuple[date, int], Decimal]:
+    """Every bonus payout in [start, end] summed per (shifted payout date,
+    source account)."""
+    # Deferred imports -- forecast_engine.py imports this module at call time
+    # (to splice the result into its day walk), so importing it back at
+    # module scope here would be a circular import.
+    from backend.services.bonus_plans import bonus_gross, bonus_net, is_bonus_shaped, payout_date, plans_by_item
+    from backend.services.forecast_engine import _adjust_for_weekend
 
     groups: dict[tuple[date, int], Decimal] = {}
     for item_id, plan in plans_by_item(db, user.id).items():
@@ -169,14 +297,115 @@ def allocation_transfers(
 
             key = (shifted_date, item.account_id)
             groups[key] = groups.get(key, Decimal("0")) + net
+    return groups
+
+
+def _keep_sizing(
+    db: Session, user: models.User, cfg: _Config, step, d: date, source_id: int,
+    later_payouts: list[date], overrides: list[dict] | None, proposal,
+) -> KeepSizing:
+    """How much of the payout on `d` must stay in `source_id` so its forecast
+    never falls below the user's cushion (plus the step's extra floor) before
+    the next bonus into the same account. Sized on a dry-run forecast where
+    this account's keep steps reserve nothing, so it cannot recurse."""
+    cache: dict = db.info.setdefault(_CACHE_KEY, {})
+    overrides_key = tuple(sorted((o["recurring_item_id"], str(o["amount_delta"])) for o in overrides or []))
+    key = (user.id, d, source_id, cfg.signature, overrides_key, date.today())
+    if proposal is None and key in cache:
+        return cache[key]
+
+    from backend.services import forecast_engine
+    from backend.services.cushion import cushion_for
+
+    next_payout = min((x for x in later_payouts if x > d), default=None)
+    span_end = next_payout - timedelta(days=1) if next_payout else d + timedelta(days=_NO_NEXT_PAYOUT_DAYS)
+    entries = forecast_engine.build_forecast(
+        db, user.id, source_id, d, span_end,
+        overrides=overrides, proposal=proposal, size_keep_steps=False,
+    )
+    if not entries:
+        sizing = KeepSizing(Decimal("0"), None, None)
+    else:
+        low = min(entries, key=lambda e: e.projected_balance)
+        floor = cushion_for(user) + (step.value or Decimal("0"))
+        need = floor - Decimal(low.projected_balance)
+        reserve = round_up(need, step.round_to) if need > 0 else Decimal("0")
+        sizing = KeepSizing(reserve, Decimal(low.projected_balance), low.date)
+    if proposal is None:
+        cache[key] = sizing
+    return sizing
+
+
+def _split_group(
+    db: Session, user: models.User, cfg: _Config, d: date, source_id: int, total: Decimal,
+    later_payouts: list[date], overrides, proposal, size_keep_steps: bool,
+) -> tuple[list[tuple[int, Decimal]], KeepInfo | None]:
+    reserves: dict[int, Decimal] = {}
+    sizing: KeepSizing | None = None
+    keep_step = None
+    if size_keep_steps:
+        # Only the first keep step on the source account is honored (the API
+        # allows one); a keep step on another account is not this payout's.
+        keep_step = next((s for s in cfg.steps if s.kind == "keep" and s.account_id == source_id), None)
+        if keep_step is not None:
+            sizing = _keep_sizing(db, user, cfg, keep_step, d, source_id, later_payouts, overrides, proposal)
+            reserves[keep_step.id] = sizing.reserve
+    steps = [s for s in cfg.steps if s.kind != "keep" or s is keep_step]
+    legs, kept = waterfall(total, steps, cfg.shortfall_account_id, cfg.shortfall_round_to, reserves)
+    info = None
+    if keep_step is not None and sizing is not None:
+        info = KeepInfo(source_id, kept.get(keep_step.id, Decimal("0")), sizing.low_amount, sizing.low_date)
+    return legs, info
+
+
+def _later_payouts_by_source(groups: dict[tuple[date, int], Decimal]) -> dict[int, list[date]]:
+    out: dict[int, list[date]] = {}
+    for (d, src) in groups:
+        out.setdefault(src, []).append(d)
+    return out
+
+
+def allocation_transfers(
+    db: Session, user: models.User, start: date, end: date,
+    override_map: dict[int, Decimal] | None = None,
+    *, overrides: list[dict] | None = None, proposal=None, size_keep_steps: bool = True,
+) -> dict[date, list[AllocationTransfer]]:
+    """Every bonus payout in [start, end], grouped by (shifted payout date,
+    source account) and split per the user's steps/shortfall settings.
+
+    `override_map` is forecast_engine.build_forecast's own recurring_item_id
+    -> amount_delta map (scenario overrides) -- passed through so a scenario
+    that changes a bonus's amount changes what gets split too, instead of
+    this always splitting the real, unmodified net. `overrides`/`proposal`
+    are the same scenario inputs, handed on to keep sizing's dry-run forecast.
+
+    `size_keep_steps=False` makes every keep step reserve 0 -- the dry run
+    that sizes a keep step uses it so sizing never recurses."""
+    override_map = override_map or {}
+    cfg = _load_config(db, user)
+    if cfg is None:
+        return {}
+
+    sizing_keep = size_keep_steps and any(s.kind == "keep" for s in cfg.steps)
+    # Keep sizing needs the NEXT payout into each account, which may fall
+    # after the window.
+    scan_end = end + timedelta(days=_NEXT_PAYOUT_SCAN_DAYS + 1) if sizing_keep else end
+    all_groups = _collect_groups(db, user, cfg.accounts, start, scan_end, override_map)
+    later = _later_payouts_by_source(all_groups)
 
     result: dict[date, list[AllocationTransfer]] = {}
-    for (d, source_account_id), total in groups.items():
-        for dest_account_id, amount in split_bonus(total, steps, shortfall_account_id, shortfall_round_to):
+    for (d, source_account_id), total in all_groups.items():
+        if d > end:
+            continue
+        legs, _ = _split_group(
+            db, user, cfg, d, source_account_id, total, later.get(source_account_id, []),
+            overrides, proposal, size_keep_steps,
+        )
+        for dest_account_id, amount in legs:
             if dest_account_id == source_account_id:
                 continue
-            from_acct = accounts.get(source_account_id)
-            to_acct = accounts.get(dest_account_id)
+            from_acct = cfg.accounts.get(source_account_id)
+            to_acct = cfg.accounts.get(dest_account_id)
             result.setdefault(d, []).append(AllocationTransfer(
                 from_account_id=source_account_id,
                 to_account_id=dest_account_id,
@@ -185,3 +414,22 @@ def allocation_transfers(
                 from_name=from_acct.name if from_acct else "",
             ))
     return result
+
+
+def next_payout_preview(db: Session, user: models.User, today: date | None = None) -> PayoutPreview | None:
+    """The next bonus payout split the way the forecast will split it, keep
+    reserve and the low it covers included. None when no payout is ahead or
+    nothing is configured. Honors draft_allocation()."""
+    today = today or date.today()
+    cfg = _load_config(db, user)
+    if cfg is None:
+        return None
+    groups = _collect_groups(db, user, cfg.accounts, today, today + timedelta(days=_NEXT_PAYOUT_SCAN_DAYS * 2), {})
+    if not groups:
+        return None
+    d, source_id = min(groups)
+    later = _later_payouts_by_source(groups)
+    total = groups[(d, source_id)]
+    legs, keep = _split_group(db, user, cfg, d, source_id, total, later.get(source_id, []), None, None, True)
+    moved = sum((a for _, a in legs), Decimal("0"))
+    return PayoutPreview(date=d, total=total, legs=legs, keep=keep, stays=total - moved, source_account_id=source_id)

@@ -8,7 +8,7 @@
  * arithmetic the way repeated float dollar math would.
  */
 
-export type AllocationStepKind = "fixed" | "percent" | "rest";
+export type AllocationStepKind = "fixed" | "percent" | "rest" | "keep";
 
 export type AllocationStep = {
   account_id: number;
@@ -60,6 +60,10 @@ export function splitBonus(
   let remainingCents = totalCents;
   for (const s of steps) {
     let amtCents: number;
+    // A keep step's reserve is sized on the server's forecast; this mirror
+    // can't, so it holds nothing back (the settings page asks the backend's
+    // preview endpoint whenever a keep step is present).
+    if (s.kind === "keep") continue;
     if (s.kind === "fixed") {
       const valueCents = dollarsToCents(asNumber(s.value) ?? 0);
       amtCents = roundDownCents(Math.min(valueCents, remainingCents), asNumber(s.round_to));
@@ -92,5 +96,41 @@ export function describeSplit(
   if (remainder > 0 || parts.length === 0) {
     parts.push(`${fmt(remainder)} stays in checking`);
   }
+  return `${parts.join(", ")}.`;
+}
+
+/** The server's preview of the next payout (POST /bonus-plans/allocation/preview). */
+export type PayoutPreview = {
+  date: string;
+  total: string;
+  legs: { account_id: number; amount: string }[];
+  keep: { account_id: number; amount: string; low_amount: string | null; low_date: string | null } | null;
+  stays: string;
+};
+
+/** "$25,000.00 to Money Market, $5,000.00 stays in checking to cover the low of
+ * −$4,245.51 on Sep 25, 2027, $656.00 stays in checking." -- the preview line
+ * for a split the server sized (keep reserve included). */
+export function describePayoutPreview(
+  p: PayoutPreview,
+  nameOf: (accountId: number) => string,
+  fmt: (n: number) => string,
+  fmtDate: (d: string) => string,
+): string {
+  const parts = p.legs.filter((l) => Number(l.amount) > 0).map((l) => `${fmt(Number(l.amount))} to ${nameOf(l.account_id)}`);
+  const kept = p.keep ? Number(p.keep.amount) : 0;
+  const lowText =
+    p.keep && p.keep.low_amount != null && p.keep.low_date != null
+      ? `${fmt(Number(p.keep.low_amount)).replace("-", "\u2212")} on ${fmtDate(p.keep.low_date)}`
+      : null;
+  if (p.keep && lowText) {
+    parts.push(
+      kept > 0
+        ? `${fmt(kept)} stays in checking to cover the low of ${lowText}`
+        : `nothing extra is kept, since the low of ${lowText} stays above your cushion`,
+    );
+  }
+  const leftover = Math.max(0, Number(p.stays) - kept);
+  if (leftover > 0 || parts.length === 0) parts.push(`${fmt(leftover)} stays in checking`);
   return `${parts.join(", ")}.`;
 }

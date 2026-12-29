@@ -943,7 +943,11 @@ def build_forecast(
     proposal: ScenarioProposal | None = None,
     include_unbilled_card_bills: bool = True,
     replan_overdue_card_payoffs: bool = True,
+    size_keep_steps: bool = True,
 ) -> list[ForecastEntry]:
+    # `size_keep_steps=False` is only for the dry run that sizes a bonus
+    # allocation "keep" step (services/bonus_allocation.py): the walk treats
+    # keep steps as reserving 0, so sizing cannot recurse into itself.
     # Imported here: the model reads this module's date helpers, so a
     # top-level import would be circular.
     from backend.services.card_payment_model import (
@@ -1323,7 +1327,12 @@ def build_forecast(
     # _adjust_for_weekend) -- importing it at module scope here would be a
     # circular import.
     from backend.services.bonus_allocation import allocation_transfers
-    bonus_transfers = allocation_transfers(db, user, start_date, end_date, override_map) if user else {}
+    bonus_transfers = (
+        allocation_transfers(
+            db, user, start_date, end_date, override_map,
+            overrides=overrides, proposal=proposal, size_keep_steps=size_keep_steps,
+        ) if user else {}
+    )
 
     # Pre-compute which recurring item IDs have linked actuals, and on which dates.
     # Used to suppress projected entries when the actual arrives on a different day.
