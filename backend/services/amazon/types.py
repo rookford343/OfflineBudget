@@ -127,6 +127,51 @@ def set_item_type(
     return changed
 
 
+def _rule_candidates(
+    db: Session, user_id: int, rule: models.AmazonTypeRule
+) -> tuple[list[models.AmazonOrderItem], list[models.AmazonOrderItem]]:
+    """(untyped, typed) items whose product name contains the rule's keyword.
+    Typed candidates exclude items already in the rule's category and items whose
+    ASIN has a remembered user choice."""
+    kw = rule.keyword.strip().lower()
+    if not kw:
+        return [], []
+    remembered = {
+        a.asin for a in db.query(models.AmazonAsinType).filter(models.AmazonAsinType.user_id == user_id)
+    }
+    untyped: list[models.AmazonOrderItem] = []
+    typed: list[models.AmazonOrderItem] = []
+    for it in db.query(models.AmazonOrderItem).filter(models.AmazonOrderItem.user_id == user_id):
+        if kw not in it.product_name.lower():
+            continue
+        if it.item_category_id is None:
+            untyped.append(it)
+        elif it.item_category_id != rule.category_id and not (it.asin and it.asin in remembered):
+            typed.append(it)
+    return untyped, typed
+
+
+def preview_rule(db: Session, user_id: int, rule: models.AmazonTypeRule) -> tuple[int, int]:
+    untyped, typed = _rule_candidates(db, user_id, rule)
+    return len(untyped), len(typed)
+
+
+def apply_rule(
+    db: Session, user_id: int, rule: models.AmazonTypeRule, include_typed: bool = False
+) -> tuple[int, int]:
+    """Give the rule's category to matching untyped items (and, when asked, to
+    typed ones without a remembered ASIN choice). Returns (matched, changed)."""
+    untyped, typed = _rule_candidates(db, user_id, rule)
+    targets = untyped + (typed if include_typed else [])
+    changed = 0
+    for it in targets:
+        if it.item_category_id != rule.category_id:
+            it.item_category_id = rule.category_id
+            changed += 1
+    db.commit()
+    return len(targets), changed
+
+
 def seed_default_rules(db: Session, user_id: int) -> None:
     """Create the default keyword rules whose category exists. Idempotent."""
     cat_ids = _category_ids_by_name(db, user_id)

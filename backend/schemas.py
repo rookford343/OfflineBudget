@@ -3251,6 +3251,16 @@ class AmazonRuleOut(BaseModel):
     category_id: int
 
 
+class AmazonRulePreviewOut(BaseModel):
+    untyped_matches: int
+    typed_matches: int
+
+
+class AmazonRuleApplyOut(BaseModel):
+    matched: int
+    changed: int
+
+
 class AmazonLastImportOut(BaseModel):
     order_date: Optional[date] = None
 

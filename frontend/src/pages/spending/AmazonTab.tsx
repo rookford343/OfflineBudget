@@ -67,9 +67,28 @@ export default function AmazonTab({ start, end, ct }: Props) {
     mutationFn: (v: { id: number; categoryId: number | null }) => amazonApi.setItemType(v.id, v.categoryId, true),
     onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ["amazon-rules"] }); },
   });
+  const [applyFor, setApplyFor] = useState<{ ruleId: number; untyped: number; typed: number } | null>(null);
+  const [alsoTyped, setAlsoTyped] = useState(false);
+  const openApply = async (ruleId: number) => {
+    try {
+      const p = await amazonApi.previewRule(ruleId);
+      setAlsoTyped(false);
+      setApplyFor({ ruleId, untyped: p.untyped_matches, typed: p.typed_matches });
+    } catch {
+      setApplyFor(null);
+    }
+  };
   const addRule = useMutation({
     mutationFn: () => amazonApi.addRule({ keyword: keyword.trim(), category_id: Number(ruleCat) }),
-    onSuccess: () => { setKeyword(""); setRuleCat(""); qc.invalidateQueries({ queryKey: ["amazon-rules"] }); },
+    onSuccess: (rule: any) => {
+      setKeyword(""); setRuleCat("");
+      qc.invalidateQueries({ queryKey: ["amazon-rules"] });
+      openApply(rule.id);
+    },
+  });
+  const applyRule = useMutation({
+    mutationFn: (v: { ruleId: number; includeTyped: boolean }) => amazonApi.applyRule(v.ruleId, v.includeTyped),
+    onSuccess: () => { setApplyFor(null); refresh(); },
   });
   const removeRule = useMutation({
     mutationFn: (id: number) => amazonApi.removeRule(id),
@@ -240,6 +259,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
             {rules.map((r) => (
               <li key={r.id} className="flex items-center gap-2 py-1 text-sm">
                 <span className="min-w-0 flex-1 truncate">“{r.keyword}” → {catName(r.category_id)}</span>
+                <button type="button" className="text-xs text-indigo-600 dark:text-indigo-300 px-1 max-lg:min-h-[44px]" onClick={() => openApply(r.id)}>Apply</button>
                 <button type="button" aria-label={`Remove rule ${r.keyword}`} className="p-1 max-lg:min-h-[44px]" onClick={() => removeRule.mutate(r.id)}><X size={14} /></button>
               </li>
             ))}
@@ -253,6 +273,30 @@ export default function AmazonTab({ start, end, ct }: Props) {
           </select>
           <button type="submit" className="btn-primary max-lg:min-h-[44px]" disabled={!keyword.trim() || !ruleCat || addRule.isPending}>Add rule</button>
         </form>
+        {applyFor && (() => {
+          const rule = rules.find((r) => r.id === applyFor.ruleId);
+          return (
+            <div className="mt-3 rounded-md bg-indigo-50 dark:bg-indigo-900/30 p-3 text-sm" role="status">
+              <p>
+                {applyFor.untyped} untyped item{applyFor.untyped === 1 ? "" : "s"} match
+                {rule ? ` “${rule.keyword}”` : ""}.
+              </p>
+              {applyFor.typed > 0 && (
+                <label className="flex items-center gap-2 mt-1 text-xs">
+                  <input type="checkbox" checked={alsoTyped} onChange={(e) => setAlsoTyped(e.target.checked)} />
+                  also re-type {applyFor.typed} already typed
+                </label>
+              )}
+              <div className="flex gap-2 mt-2">
+                <button type="button" className="btn-primary max-lg:min-h-[44px]"
+                  disabled={applyRule.isPending || (applyFor.untyped === 0 && !(alsoTyped && applyFor.typed > 0))}
+                  onClick={() => applyRule.mutate({ ruleId: applyFor.ruleId, includeTyped: alsoTyped })}>Apply</button>
+                <button type="button" className="text-xs max-lg:min-h-[44px]" onClick={() => setApplyFor(null)}>Dismiss</button>
+              </div>
+              {applyRule.isError && <p className="text-xs text-red-600 mt-1" role="alert">Could not apply the rule.</p>}
+            </div>
+          );
+        })()}
         {addRule.isError && <p className="text-xs text-red-600 mt-2" role="alert">Could not add the rule.</p>}
       </div>
     </div>

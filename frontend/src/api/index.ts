@@ -310,6 +310,9 @@ export const amazonApi = {
   rules: () => api.get("/amazon/rules").then((r) => r.data),
   addRule: (r: { keyword: string; category_id: number }) => api.post("/amazon/rules", r).then((x) => x.data),
   removeRule: (id: number) => api.delete(`/amazon/rules/${id}`),
+  previewRule: (id: number) => api.get(`/amazon/rules/${id}/preview`).then((r) => r.data),
+  applyRule: (id: number, includeTyped: boolean) =>
+    api.post(`/amazon/rules/${id}/apply`, null, { params: { include_typed: includeTyped } }).then((r) => r.data),
   summary: (start: string, end: string) => api.get("/amazon/summary", { params: { start, end } }).then((r) => r.data),
   items: (params: { month: string; member_id?: number; category_id?: number }) =>
     api.get("/amazon/items", { params }).then((r) => r.data),

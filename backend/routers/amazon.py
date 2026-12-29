@@ -14,7 +14,7 @@ from backend.routers._shared import owned_or_404
 from backend.services.amazon.match import _build_shipments, rematch
 from backend.services.amazon.summary import ITEM_DATE, build_summary, month_bounds
 from backend.services.amazon.parse import AmazonParseError, parse_export
-from backend.services.amazon.types import assign_types, seed_default_rules, set_item_type
+from backend.services.amazon.types import apply_rule, assign_types, preview_rule, seed_default_rules, set_item_type
 
 router = APIRouter(prefix="/amazon", tags=["amazon"])
 
@@ -336,6 +336,29 @@ def delete_rule(
     db.delete(rule)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/rules/{rule_id}/preview", response_model=schemas.AmazonRulePreviewOut)
+def preview_rule_matches(
+    rule_id: int,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    rule = owned_or_404(db, models.AmazonTypeRule, rule_id, user.id, "Rule not found")
+    untyped, typed = preview_rule(db, user.id, rule)
+    return schemas.AmazonRulePreviewOut(untyped_matches=untyped, typed_matches=typed)
+
+
+@router.post("/rules/{rule_id}/apply", response_model=schemas.AmazonRuleApplyOut)
+def apply_rule_to_items(
+    rule_id: int,
+    include_typed: bool = False,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    rule = owned_or_404(db, models.AmazonTypeRule, rule_id, user.id, "Rule not found")
+    matched, changed = apply_rule(db, user.id, rule, include_typed)
+    return schemas.AmazonRuleApplyOut(matched=matched, changed=changed)
 
 
 @router.get("/last-import", response_model=schemas.AmazonLastImportOut)

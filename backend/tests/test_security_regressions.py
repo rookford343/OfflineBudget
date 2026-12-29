@@ -1971,3 +1971,34 @@ def test_amazon_items_filters_refuse_another_users_member_and_category(db_sessio
     client = TestClient(app)
     assert client.get("/amazon/items", params={"month": "2026-10", "member_id": member.id}).status_code == 404
     assert client.get("/amazon/items", params={"month": "2026-10", "category_id": cat.id}).status_code == 404
+
+
+def test_amazon_rule_apply_refuses_foreign_rule(db_session, test_user):
+    """Another user's rule can be neither previewed nor applied (404), and none of its owner's items change."""
+    from datetime import date
+    from decimal import Decimal
+
+    from backend import models
+    from backend.tests.test_amazon_router import make_client
+
+    owner_cat = models.Category(user_id=test_user.id, name="Pets", type=models.CategoryType.expense)
+    member = models.HouseholdMember(user_id=test_user.id, name="Pat")
+    stranger = models.User(username="stranger", hashed_password="x", display_name="S")
+    db_session.add_all([owner_cat, member, stranger])
+    db_session.commit()
+    imp = models.AmazonImport(user_id=test_user.id, member_id=member.id, file_kind="csv")
+    db_session.add(imp)
+    db_session.commit()
+    item = models.AmazonOrderItem(
+        user_id=test_user.id, member_id=member.id, import_id=imp.id, order_id="111-0000000-0000009",
+        line_no=1, order_date=date(2026, 12, 1), product_name="Dog bed", quantity=1, item_total=Decimal("9"),
+    )
+    rule = models.AmazonTypeRule(user_id=test_user.id, keyword="dog", category_id=owner_cat.id)
+    db_session.add_all([item, rule])
+    db_session.commit()
+
+    foreign = make_client(db_session, stranger)
+    assert foreign.get(f"/amazon/rules/{rule.id}/preview").status_code == 404
+    assert foreign.post(f"/amazon/rules/{rule.id}/apply", params={"include_typed": "true"}).status_code == 404
+    db_session.refresh(item)
+    assert item.item_category_id is None

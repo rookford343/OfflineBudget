@@ -297,3 +297,74 @@ def test_confirm_key_clash_from_a_double_submit_is_409(client, member, db_sessio
     assert "already" in r.json()["detail"]
     assert db_session.query(models.AmazonOrderItem).count() == 0
     assert db_session.query(models.AmazonImport).count() == 0
+
+
+# --- apply a rule to existing items ------------------------------------------
+
+def _seed_items(db, user, member, specs):
+    """specs: (name, asin, category_id|None). Invented data."""
+    imp = models.AmazonImport(user_id=user.id, member_id=member.id, file_kind="csv")
+    db.add(imp)
+    db.commit()
+    out = []
+    for n, (name, asin, cat) in enumerate(specs, 1):
+        it = models.AmazonOrderItem(
+            user_id=user.id, member_id=member.id, import_id=imp.id, order_id="111-0000000-0000009",
+            line_no=n, order_date=date(2026, 12, n), ship_date=date(2026, 12, n), product_name=name,
+            asin=asin, quantity=1, item_total=Decimal(n), item_category_id=cat,
+        )
+        db.add(it)
+        out.append(it)
+    db.commit()
+    return out
+
+
+def _rule(db, user, kw, cat):
+    r = models.AmazonTypeRule(user_id=user.id, keyword=kw, category_id=cat.id)
+    db.add(r)
+    db.commit()
+    return r
+
+
+def test_rule_preview_and_apply_untyped_only(client, member, db_session, test_user):
+    pets, home = _category(db_session, test_user, "Pets"), _category(db_session, test_user, "Home")
+    untyped, typed, other = _seed_items(db_session, test_user, member, [
+        ("Big DOG Bed", "A1", None), ("Dog toy", "A2", home.id), ("Lamp", "A3", None),
+    ])
+    rule = _rule(db_session, test_user, "dog", pets)
+    pv = client.get(f"/amazon/rules/{rule.id}/preview")
+    assert pv.status_code == 200
+    assert pv.json() == {"untyped_matches": 1, "typed_matches": 1}
+    r = client.post(f"/amazon/rules/{rule.id}/apply")
+    assert r.json() == {"matched": 1, "changed": 1}
+    for i in (untyped, typed, other):
+        db_session.refresh(i)
+    assert (untyped.item_category_id, typed.item_category_id, other.item_category_id) == (pets.id, home.id, None)
+
+
+def test_rule_apply_include_typed_skips_remembered_asin(client, member, db_session, test_user):
+    pets, home = _category(db_session, test_user, "Pets"), _category(db_session, test_user, "Home")
+    free, pinned = _seed_items(db_session, test_user, member, [
+        ("Dog toy", "A2", home.id), ("Dog leash", "A4", home.id),
+    ])
+    db_session.add(models.AmazonAsinType(user_id=test_user.id, asin="A4", category_id=home.id))
+    db_session.commit()
+    rule = _rule(db_session, test_user, "dog", pets)
+    assert client.get(f"/amazon/rules/{rule.id}/preview").json()["typed_matches"] == 1
+    r = client.post(f"/amazon/rules/{rule.id}/apply", params={"include_typed": "true"})
+    assert r.json() == {"matched": 1, "changed": 1}
+    db_session.refresh(free)
+    db_session.refresh(pinned)
+    assert (free.item_category_id, pinned.item_category_id) == (pets.id, home.id)
+
+
+def test_rule_apply_and_preview_are_owner_scoped(client, member, db_session, test_user):
+    pets = _category(db_session, test_user, "Pets")
+    rule = _rule(db_session, test_user, "dog", pets)
+    stranger = models.User(username="stranger", hashed_password="x", display_name="S")
+    db_session.add(stranger)
+    db_session.commit()
+    assert client.get(f"/amazon/rules/{rule.id}/preview").status_code == 200  # route exists for the owner
+    foreign = make_client(db_session, stranger)
+    assert foreign.post(f"/amazon/rules/{rule.id}/apply").status_code == 404
+    assert foreign.get(f"/amazon/rules/{rule.id}/preview").status_code == 404
