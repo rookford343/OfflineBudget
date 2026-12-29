@@ -6,8 +6,8 @@ import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { amazonApi, categoriesApi } from "../../api";
 import { fmt, fmtDate } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
-import { sortCategoryList } from "../../lib/selectOptions";
-import { selectedMonth, stackRows, AMAZON_PALETTE, type AmazonSummary } from "../../lib/amazonSummary";
+import { flattenCategories, sortCategoryList } from "../../lib/selectOptions";
+import { categoryLabel, selectedMonth, stackRows, tooltipEntries, AMAZON_PALETTE, type AmazonSummary } from "../../lib/amazonSummary";
 import { useBalancesHidden } from "../../store/balanceVisibility";
 
 interface Props {
@@ -37,7 +37,9 @@ export default function AmazonTab({ start, end, ct }: Props) {
     enabled: !!start && !!end,
   });
   const { data: categories = [] } = useQuery<any[]>({ queryKey: ["categories"], queryFn: categoriesApi.list });
-  const catOptions = useMemo(() => sortCategoryList(categories), [categories]);
+  // /categories returns a tree; children (Home, Health…) only exist nested, so flatten before any lookup.
+  const flatCats = useMemo(() => flattenCategories(categories), [categories]);
+  const catOptions = useMemo(() => sortCategoryList(flatCats, categories), [flatCats, categories]);
   const { data: rules = [] } = useQuery<any[]>({ queryKey: ["amazon-rules"], queryFn: amazonApi.rules });
   const { rows, keys } = useMemo(
     () => (summary ? stackRows(summary, mode) : { rows: [], keys: [] }),
@@ -74,7 +76,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["amazon-rules"] }),
   });
 
-  const catName = (id: number) => categories.find((c) => c.id === id)?.name ?? `#${id}`;
+  const catName = (id: number) => categoryLabel(flatCats, id);
 
   if (isLoading) return <div className="card text-center py-8 text-gray-400 text-sm">Loading…</div>;
   if (isError) {
@@ -110,9 +112,31 @@ export default function AmazonTab({ start, end, ct }: Props) {
             <XAxis dataKey="month" tick={{ fontSize: 10, fill: ct.tick }} axisLine={{ stroke: ct.grid }} tickLine={false} />
             <YAxis tickFormatter={(v: number) => (hidden ? "" : `$${Math.round(v)}`)} tick={{ fontSize: 11, fill: ct.tick }} axisLine={false} tickLine={false} />
             <Tooltip
-              formatter={(v: any, name: any) => [money(v), name]}
-              contentStyle={{ background: ct.tooltip, border: `1px solid ${ct.tooltipBorder}`, color: ct.tooltipText }} />
-            <Legend formatter={(v) => <span style={{ color: ct.tick }} className="text-sm">{v}</span>} />
+              cursor={{ fill: ct.grid, fillOpacity: 0.35 }}
+              wrapperStyle={{ zIndex: 20 }}
+              allowEscapeViewBox={{ x: false, y: false }}
+              content={({ active, payload, label }: any) => {
+                if (!active) return null;
+                const { entries, total } = tooltipEntries(payload);
+                if (entries.length === 0) return null;
+                return (
+                  <div className="rounded-md px-3 py-2 text-xs shadow-md"
+                    style={{ background: ct.tooltip, border: `1px solid ${ct.tooltipBorder}`, color: ct.tooltipText }}>
+                    <p className="font-medium mb-1">{label}</p>
+                    {entries.map((e) => (
+                      <p key={e.name} className="flex items-center gap-2">
+                        <span className="inline-block w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: e.color }} />
+                        <span className="mr-auto">{e.name}</span>
+                        <span className="tabular-nums">{money(e.value)}</span>
+                      </p>
+                    ))}
+                    <p className="flex justify-between gap-4 mt-1 pt-1 border-t font-medium" style={{ borderColor: ct.tooltipBorder }}>
+                      <span>Total</span><span className="tabular-nums">{money(total)}</span>
+                    </p>
+                  </div>
+                );
+              }} />
+            <Legend wrapperStyle={{ zIndex: 1 }} formatter={(v) => <span style={{ color: ct.tick }} className="text-sm">{v}</span>} />
             {keys.map((k) => (
               <Bar key={k.key} dataKey={k.key} name={k.label} stackId="a" fill={k.color} cursor="pointer" />
             ))}
@@ -175,7 +199,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
             </select>
             <select className="input w-auto" aria-label="Filter by item type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
               <option value="">All item types</option>
-              {catOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {catOptions.map((c) => <option key={c.id} value={c.id}>{categoryLabel(flatCats, c.id)}</option>)}
             </select>
             <button type="button" aria-label="Close item list" onClick={() => setMonth(null)} className="p-1 max-lg:min-h-[44px]"><X size={16} /></button>
           </div>
@@ -195,7 +219,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
                     value={it.category_id ?? ""} disabled={setType.isPending}
                     onChange={(e) => setType.mutate({ id: it.id, categoryId: e.target.value ? Number(e.target.value) : null })}>
                     <option value="">Untyped</option>
-                    {catOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {catOptions.map((c) => <option key={c.id} value={c.id}>{categoryLabel(flatCats, c.id)}</option>)}
                   </select>
                   <span className="tabular-nums font-medium w-20 text-right">{money(it.item_total)}</span>
                 </li>
@@ -225,7 +249,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
           <input className="input w-auto flex-1 basis-40" placeholder="Keyword" aria-label="Rule keyword" maxLength={64} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
           <select className="input w-auto" aria-label="Rule item type" value={ruleCat} onChange={(e) => setRuleCat(e.target.value)}>
             <option value="">Item type…</option>
-            {catOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {catOptions.map((c) => <option key={c.id} value={c.id}>{categoryLabel(flatCats, c.id)}</option>)}
           </select>
           <button type="submit" className="btn-primary max-lg:min-h-[44px]" disabled={!keyword.trim() || !ruleCat || addRule.isPending}>Add rule</button>
         </form>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { selectedMonth, stackRows, type AmazonSummary } from "./amazonSummary";
+import { categoryLabel, selectedMonth, stackRows, tooltipEntries, type AmazonSummary } from "./amazonSummary";
 
 const summary: AmazonSummary = {
   months: [
@@ -73,5 +73,33 @@ describe("selectedMonth", () => {
   });
   test("nothing picked", () => {
     expect(selectedMonth(null, "r1", rows)).toBeNull();
+  });
+});
+
+describe("tooltipEntries", () => {
+  test("drops zero rows, sorts by amount desc, totals the rest", () => {
+    const r = tooltipEntries([
+      { name: "A", value: 5, color: "#111" },
+      { name: "B", value: 0, color: "#222" },
+      { name: "C", value: 12.5, color: "#333" },
+      { name: "D", value: "3", color: "#444" },
+    ]);
+    expect(r.entries.map((e) => e.name)).toEqual(["C", "A", "D"]);
+    expect(r.total).toBe(20.5);
+  });
+  test("empty or missing payload gives no rows", () => {
+    expect(tooltipEntries(undefined)).toEqual({ entries: [], total: 0 });
+  });
+});
+
+describe("categoryLabel", () => {
+  const flat = [
+    { id: 1, name: "Household", parent_id: null, parentName: null },
+    { id: 2, name: "Home", parent_id: 1, parentName: "Household" },
+  ];
+  test("child shows Parent › Child, top-level just its name, unknown falls back", () => {
+    expect(categoryLabel(flat, 2)).toBe("Household › Home");
+    expect(categoryLabel(flat, 1)).toBe("Household");
+    expect(categoryLabel(flat, 99)).toBe("#99");
   });
 });

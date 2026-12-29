@@ -68,3 +68,23 @@ export function selectedMonth(
   if (!picked || picked.range !== range) return null;
   return rows.some((r) => r.month === picked.month) ? picked.month : null;
 }
+
+export interface TooltipEntry { name: string; value: number; color: string }
+
+/** Tooltip rows: zero entries dropped, largest first, plus the month total of what's shown. */
+export function tooltipEntries(
+  payload: { name?: unknown; value?: unknown; color?: unknown }[] | undefined,
+): { entries: TooltipEntry[]; total: number } {
+  const entries = (payload ?? [])
+    .map((p) => ({ name: String(p.name ?? ""), value: Number(p.value) || 0, color: String(p.color ?? "") }))
+    .filter((e) => e.value !== 0)
+    .sort((a, b) => b.value - a.value);
+  return { entries, total: entries.reduce((s, e) => s + e.value, 0) };
+}
+
+/** "Parent › Child" for a category in a flattened list (see flattenCategories); "#id" if unknown. */
+export function categoryLabel(flat: { id: number; name: string; parentName?: string | null }[], id: number): string {
+  const c = flat.find((x) => x.id === id);
+  if (!c) return `#${id}`;
+  return c.parentName ? `${c.parentName} › ${c.name}` : c.name;
+}
