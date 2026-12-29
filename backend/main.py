@@ -476,10 +476,11 @@ async def _lifespan(app: FastAPI):
         with SessionLocal() as _db:
             for line in migrate_cushions(_db, apply=True):
                 logger.info("cushion migration: %s", line)
-    try:
-        _run_amazon_purge()
-    except Exception:  # noqa: BLE001 -- never block startup on housekeeping
-        logger.exception("Amazon retention purge failed at startup")
+    if settings.AMAZON_PURGE_ON_STARTUP:
+        try:
+            _run_amazon_purge()
+        except Exception:  # noqa: BLE001 -- never block startup on housekeeping
+            logger.exception("Amazon retention purge failed at startup")
     scheduler_on = settings.SCHEDULER_ENABLED
     if scheduler_on:
         _scheduler.start()

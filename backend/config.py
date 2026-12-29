@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     # Run mode. Only the production instance sets SCHEDULER_ENABLED, so dev and
     # test copies never run bank sync or send emails against the same accounts.
     SCHEDULER_ENABLED: bool = False
+    # Housekeeping at startup: delete Amazon data past the retention window.
+    AMAZON_PURGE_ON_STARTUP: bool = True
     # Built frontend directory served by the backend (None = API only).
     FRONTEND_DIST_DIR: str | None = None
     # Interactive API docs at /api/docs and /api/redoc; off unless asked for.

@@ -1,3 +1,18 @@
+"""Test isolation: this MUST run before anything imports `backend`, so the
+engine in backend.database binds to a throwaway SQLite file and never to the
+live data/budget.db (the default DATABASE_URL is cwd-relative)."""
+import atexit
+import os
+import shutil
+import tempfile
+
+_DEFAULT_DB_URL = "sqlite:///./data/budget.db"
+if os.environ.get("DATABASE_URL", _DEFAULT_DB_URL) == _DEFAULT_DB_URL:
+    _TEST_DB_DIR = tempfile.mkdtemp(prefix="offlinebudget-tests-")
+    atexit.register(shutil.rmtree, _TEST_DB_DIR, ignore_errors=True)
+    os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_DIR}/test.db"
+os.environ["AMAZON_PURGE_ON_STARTUP"] = "false"
+
 from decimal import Decimal
 import pytest
 from sqlalchemy import create_engine, event
@@ -91,3 +106,11 @@ def pin_today(monkeypatch):
         monkeypatch.setattr("backend.services.forecast_engine.date", _FixedDate)
         monkeypatch.setattr("backend.routers.forecast._today", lambda: fixed)
     return _pin
+
+
+@pytest.fixture(autouse=True)
+def _no_startup_purge(monkeypatch):
+    """No test may trigger the real Amazon purge through the app lifespan."""
+    import backend.main as main
+
+    monkeypatch.setattr(main, "_run_amazon_purge", lambda: None)

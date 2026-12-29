@@ -1,5 +1,6 @@
 """Amazon 3-year retention: cutoff math, import filtering, purge, startup and schedule. Invented data."""
 import logging
+import tempfile
 from datetime import date
 from decimal import Decimal
 
@@ -7,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import models
+from backend.main import _run_amazon_purge as REAL_RUN_PURGE  # the conftest fixture stubs main's name
 from backend.services.amazon import retention
 from backend.services.amazon.retention import AMAZON_RETENTION_YEARS, amazon_cutoff, purge_old_amazon_data
 from backend.tests.test_amazon_router import _category, _preview, make_client
@@ -160,6 +162,7 @@ def test_startup_purges_and_survives_failure(monkeypatch):
         monkeypatch.setattr(main, name, lambda: None)
     monkeypatch.setattr(main.os, "makedirs", lambda *a, **k: None)
     monkeypatch.setattr(main.settings, "SCHEDULER_ENABLED", False)
+    monkeypatch.setattr(main.settings, "AMAZON_PURGE_ON_STARTUP", True)
     monkeypatch.setattr(main, "_run_amazon_purge", lambda: calls.append(1))
     with TestClient(main.app):
         pass
@@ -174,6 +177,11 @@ def test_startup_purges_and_survives_failure(monkeypatch):
         assert c.get("/api/health").status_code == 200
     assert calls == [1, 2]
 
+    monkeypatch.setattr(main.settings, "AMAZON_PURGE_ON_STARTUP", False)
+    with TestClient(main.app):
+        pass
+    assert calls == [1, 2]  # flag off: purge not called
+
 
 def test_run_amazon_purge_opens_session_and_purges(monkeypatch, db_session):
     import backend.main as main
@@ -181,14 +189,14 @@ def test_run_amazon_purge_opens_session_and_purges(monkeypatch, db_session):
     seen = []
     monkeypatch.setattr(main, "SessionLocal", lambda: db_session)
     monkeypatch.setattr(main, "purge_old_amazon_data", lambda db, today: seen.append((db, today)) or (0, 0))
-    main._run_amazon_purge()
+    REAL_RUN_PURGE()
     assert seen and seen[0][0] is db_session and seen[0][1] == date.today()
 
 
 def test_scheduler_registers_daily_purge_job():
     import backend.main as main
 
-    jobs = [j for j in main._scheduler.get_jobs() if j.func is main._run_amazon_purge]
+    jobs = [j for j in main._scheduler.get_jobs() if j.func is REAL_RUN_PURGE]
     assert len(jobs) == 1
     fields = {f.name: str(f) for f in jobs[0].trigger.fields}
     assert (fields["hour"], fields["minute"]) == ("3", "30")
@@ -196,3 +204,22 @@ def test_scheduler_registers_daily_purge_job():
 
 def test_module_exports():
     assert retention.AMAZON_RETENTION_YEARS == 3
+
+
+def test_tests_never_bind_to_the_live_database():
+    """conftest points DATABASE_URL at a temp file; fails if that override is removed."""
+    from pathlib import Path
+
+    from backend.database import engine
+
+    repo = Path(__file__).resolve().parents[2]
+    live = {(repo / "data" / "budget.db").resolve(), (repo / "backend" / "data" / "budget.db").resolve(),
+            (Path.cwd() / "data" / "budget.db").resolve()}
+    assert Path(engine.url.database).resolve() not in live
+    assert Path(tempfile.gettempdir()).resolve() in Path(engine.url.database).resolve().parents
+
+
+def test_purge_on_startup_is_off_under_test():
+    from backend.config import settings
+
+    assert settings.AMAZON_PURGE_ON_STARTUP is False

@@ -361,7 +361,7 @@ def test_never_unsettles_and_ignores_other_users(db_session):
 # --- wiring -----------------------------------------------------------------
 
 def test_sync_all_settles_a_plan_once_the_card_feed_lists_its_charge(db_session):
-    from tests.test_bank_sync_service import _make_card_connection
+    from backend.tests.test_bank_sync_service import _make_card_connection
     user, card, connection, link = _make_card_connection(db_session)
     pe = _planned(db_session, user, card=card)
     feed = [SimpleFinTransaction(id="p1", posted=datetime(2026, 10, 8), amount=Decimal("-250.00"),
