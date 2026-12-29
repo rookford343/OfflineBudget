@@ -276,13 +276,14 @@ def test_wants_zero_without_a_wants_category(db_session, test_user, member, imp)
     home = _category(db_session, test_user, "Home")
     _item(db_session, test_user, member, imp, "30.00", order=date(2026, 10, 3), cat=home.id)
     out = build_summary(db_session, test_user.id, date(2026, 10, 1), date(2026, 10, 31), today=date(2026, 12, 10))
-    assert out.wants_total == 0 and out.wants_monthly_average == 0
+    assert out.wants_total is None and out.wants_monthly_average is None  # no Wants category: nothing to show
     assert [m.wants_total for m in out.months] == [0]
 
 
 def test_wants_average_none_when_no_full_month(db_session, test_user, member, imp):
     from backend.services.amazon.summary import build_summary
 
+    _category(db_session, test_user, "Wants")
     out = build_summary(db_session, test_user.id, date(2026, 12, 1), date(2026, 12, 31), today=date(2026, 12, 10))
     assert out.wants_total == 0 and out.wants_monthly_average is None
 
@@ -296,4 +297,4 @@ def test_wants_ignores_other_users_categories(db_session, test_user, member, imp
     their_wants = _category(db_session, stranger, "Wants")
     _item(db_session, test_user, member, imp, "30.00", order=date(2026, 10, 3), cat=their_wants.id)
     out = build_summary(db_session, test_user.id, date(2026, 10, 1), date(2026, 10, 31), today=date(2026, 12, 10))
-    assert out.wants_total == 0
+    assert out.wants_total is None

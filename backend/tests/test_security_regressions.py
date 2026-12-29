@@ -2002,3 +2002,35 @@ def test_amazon_rule_apply_refuses_foreign_rule(db_session, test_user):
     assert foreign.post(f"/amazon/rules/{rule.id}/apply", params={"include_typed": "true"}).status_code == 404
     db_session.refresh(item)
     assert item.item_category_id is None
+
+
+def test_amazon_untyped_list_and_count_are_owner_scoped(db_session, test_user):
+    """The untyped list/count never include another user's items, and a foreign member_id is refused (404)."""
+    from datetime import date
+    from decimal import Decimal
+
+    from backend import models
+    from backend.tests.test_amazon_router import make_client
+
+    mine = models.HouseholdMember(user_id=test_user.id, name="Pat")
+    stranger = models.User(username="stranger", hashed_password="x", display_name="S")
+    db_session.add_all([mine, stranger])
+    db_session.commit()
+    theirs = models.HouseholdMember(user_id=stranger.id, name="X")
+    db_session.add(theirs)
+    db_session.commit()
+    for u, m in ((test_user, mine), (stranger, theirs)):
+        imp = models.AmazonImport(user_id=u.id, member_id=m.id, file_kind="csv")
+        db_session.add(imp)
+        db_session.commit()
+        db_session.add(models.AmazonOrderItem(
+            user_id=u.id, member_id=m.id, import_id=imp.id, order_id="111-0000000-0000009", line_no=1,
+            order_date=date(2026, 12, 1), product_name=f"item of {u.username}", quantity=1, item_total=Decimal("9"),
+        ))
+    db_session.commit()
+
+    client = make_client(db_session, test_user)
+    assert [i["product_name"] for i in client.get("/amazon/items/untyped").json()] == ["item of testuser"]
+    assert client.get("/amazon/items/untyped/count").json() == {"count": 1}
+    assert client.get("/amazon/items/untyped", params={"member_id": theirs.id}).status_code == 404
+    assert client.get("/amazon/items/untyped/count", params={"member_id": theirs.id}).status_code == 404

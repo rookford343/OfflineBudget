@@ -192,6 +192,6 @@ def build_summary(
         ))
     return schemas.AmazonSummaryOut(
         months=months, members=member_out, coverage=_coverage(db, user_id, start, end),
-        wants_total=sum(wants_by_month.values(), ZERO),
-        wants_monthly_average=wants_avg[0] if wants_avg is not None else None,
+        wants_total=sum(wants_by_month.values(), ZERO) if wants else None,
+        wants_monthly_average=wants_avg[0] if wants and wants_avg is not None else None,
     )

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { amazonApi, categoriesApi } from "../../api";
+import { invalidateAmazonQueries } from "../../lib/amazonImport";
 import AmazonUntypedReview from "./AmazonUntypedReview";
 import { fmt, fmtDate } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
@@ -62,32 +63,32 @@ export default function AmazonTab({ start, end, ct }: Props) {
   });
 
   // Count for the button and coverage card (no month filter, all people).
-  const { data: untypedAll = [] } = useQuery<any[]>({ queryKey: ["amazon-untyped", "amount", ""], queryFn: () => amazonApi.untyped({ sort: "amount" }) });
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["amazon-untyped"] });
-    qc.invalidateQueries({ queryKey: ["amazon-summary"] });
-    qc.invalidateQueries({ queryKey: ["amazon-items"] });
-  };
+  const { data: untypedCount } = useQuery<{ count: number }>({ queryKey: ["amazon-untyped-count"], queryFn: amazonApi.untypedCount });
+  const untypedN = untypedCount?.count ?? 0;
+  const refresh = () => { invalidateAmazonQueries(qc); };
   const setType = useMutation({
     mutationFn: (v: { id: number; categoryId: number | null }) => amazonApi.setItemType(v.id, v.categoryId, true),
-    onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ["amazon-rules"] }); },
+    onSuccess: () => { refresh(); },
   });
   const [applyFor, setApplyFor] = useState<{ ruleId: number; untyped: number; typed: number } | null>(null);
   const [alsoTyped, setAlsoTyped] = useState(false);
+  const [applyError, setApplyError] = useState(false);
   const openApply = async (ruleId: number) => {
+    setApplyError(false);
     try {
       const p = await amazonApi.previewRule(ruleId);
       setAlsoTyped(false);
       setApplyFor({ ruleId, untyped: p.untyped_matches, typed: p.typed_matches });
     } catch {
       setApplyFor(null);
+      setApplyError(true);
     }
   };
   const addRule = useMutation({
     mutationFn: () => amazonApi.addRule({ keyword: keyword.trim(), category_id: Number(ruleCat) }),
     onSuccess: (rule: any) => {
       setKeyword(""); setRuleCat("");
-      qc.invalidateQueries({ queryKey: ["amazon-rules"] });
+      invalidateAmazonQueries(qc);
       openApply(rule.id);
     },
   });
@@ -97,7 +98,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
   });
   const removeRule = useMutation({
     mutationFn: (id: number) => amazonApi.removeRule(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["amazon-rules"] }),
+    onSuccess: () => { invalidateAmazonQueries(qc); },
   });
 
   const catName = (id: number) => categoryLabel(flatCats, id);
@@ -174,6 +175,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
         </ResponsiveContainer>
       </div>
 
+      {summary.wants_total != null && (
       <div className="card">
         <p className="text-sm font-medium">Could have saved by skipping Wants</p>
         <p className="text-2xl font-bold tabular-nums">{money(summary.wants_total)} <span className="text-sm font-normal text-gray-500 dark:text-gray-400">this period</span></p>
@@ -181,6 +183,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
           {summary.wants_monthly_average != null ? `${money(summary.wants_monthly_average)} / mo average` : "No full month yet"}
         </p>
       </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {summary.members.map((m, i) => (
@@ -208,11 +211,11 @@ export default function AmazonTab({ start, end, ct }: Props) {
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           <span className="text-gray-500 dark:text-gray-400">
-            {untypedAll.length === 0 ? "Every item has a type." : `${untypedAll.length} item${untypedAll.length === 1 ? "" : "s"} still untyped.`}
+            {untypedN === 0 ? "Every item has a type." : `${untypedN} item${untypedN === 1 ? "" : "s"} still untyped.`}
           </span>
-          {untypedAll.length > 0 && (
+          {untypedN > 0 && (
             <button type="button" className="text-indigo-600 dark:text-indigo-300 underline max-lg:min-h-[44px]" onClick={() => setReviewing(true)}>
-              Untyped ({untypedAll.length})
+              Untyped ({untypedN})
             </button>
           )}
         </div>
@@ -310,6 +313,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
           </select>
           <button type="submit" className="btn-primary max-lg:min-h-[44px]" disabled={!keyword.trim() || !ruleCat || addRule.isPending}>Add rule</button>
         </form>
+        {applyError && <p className="text-xs text-red-600 mt-2" role="alert">Couldn't check which items match that rule.</p>}
         {applyFor && (() => {
           const rule = rules.find((r) => r.id === applyFor.ruleId);
           return (

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutList, Square, X } from "lucide-react";
 import { amazonApi } from "../../api";
 import { fmtDate } from "../../lib/utils";
-import { categoryLabel, currentReviewItem, reviewPosition } from "../../lib/amazonSummary";
+import { invalidateAmazonQueries } from "../../lib/amazonImport";
+import { categoryLabel, currentReviewItem, reviewKeyAction, reviewPosition } from "../../lib/amazonSummary";
 
 type Sort = "amount" | "date" | "name";
 
@@ -38,10 +39,7 @@ export default function AmazonUntypedReview({ members, catOptions, flatCats, mon
     mutationFn: (v: { id: number; categoryId: number }) => amazonApi.setItemType(v.id, v.categoryId, true),
     onSuccess: () => {
       setCat("");
-      qc.invalidateQueries({ queryKey: ["amazon-untyped"] });
-      qc.invalidateQueries({ queryKey: ["amazon-summary"] });
-      qc.invalidateQueries({ queryKey: ["amazon-items"] });
-      qc.invalidateQueries({ queryKey: ["amazon-rules"] });
+      invalidateAmazonQueries(qc);
     },
   });
 
@@ -49,16 +47,13 @@ export default function AmazonUntypedReview({ members, catOptions, flatCats, mon
   const saveNext = () => { if (current && cat && !save.isPending) save.mutate({ id: current.id, categoryId: Number(cat) }); };
   const skip = () => { if (current) { setSkipped((s) => new Set(s).add(current.id)); setCat(""); } };
 
-  useEffect(() => {
-    if (view !== "card") return;
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (e.key === "Enter" && tag !== "BUTTON") { e.preventDefault(); saveNext(); }
-      else if (e.key === "ArrowRight" && tag !== "SELECT" && tag !== "INPUT") { e.preventDefault(); skip(); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  // Scoped to the card: keys pressed elsewhere on the page (other inputs, selects) never reach it.
+  const onCardKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement;
+    const act = reviewKeyAction({ key: e.key, tag: t.tagName, editable: t.isContentEditable });
+    if (act === "save") { e.preventDefault(); saveNext(); }
+    else if (act === "skip") { e.preventDefault(); skip(); }
+  };
 
   const catSelect = (value: string, onChange: (v: string) => void, label: string) => (
     <select className="input w-auto max-w-[14rem]" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -115,7 +110,7 @@ export default function AmazonUntypedReview({ members, catOptions, flatCats, mon
           <button type="button" className="btn-primary max-lg:min-h-[44px]" onClick={() => setSkipped(new Set())}>Review skipped again</button>
         </div>
       ) : (
-        <div>
+        <div tabIndex={0} onKeyDown={onCardKey} aria-label="Untyped item review card" className="outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 rounded-md">
           <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
             {reviewPosition(total ?? items.length, items.length, skipped.size)} of {total ?? items.length}
           </p>

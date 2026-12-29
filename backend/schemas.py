@@ -3251,6 +3251,10 @@ class AmazonRuleOut(BaseModel):
     category_id: int
 
 
+class AmazonUntypedCountOut(BaseModel):
+    count: int
+
+
 class AmazonRulePreviewOut(BaseModel):
     untyped_matches: int
     typed_matches: int
@@ -3317,7 +3321,8 @@ class AmazonSummaryOut(BaseModel):
     members: list[AmazonSummaryMember]
     coverage: AmazonCoverage
     # What skipping Wants would have saved: range total, and the mean over full months (None if none).
-    wants_total: Decimal = Decimal(0)
+    # None when the user has no top-level "Wants" category.
+    wants_total: Optional[Decimal] = None
     wants_monthly_average: Optional[Decimal] = None
 
 

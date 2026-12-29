@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { categoryLabel, currentReviewItem, monthFigures, reviewPosition, selectedMonth, stackRows, tooltipEntries, type AmazonSummary } from "./amazonSummary";
+import { reviewKeyAction, categoryLabel, currentReviewItem, monthFigures, reviewPosition, selectedMonth, stackRows, tooltipEntries, type AmazonSummary } from "./amazonSummary";
 
 const summary: AmazonSummary = {
   months: [
@@ -127,5 +127,24 @@ describe("untyped review queue", () => {
     expect(reviewPosition(87, 75, 0)).toBe(13); // 12 handled (some by ASIN propagation)
     expect(reviewPosition(10, 8, 1)).toBe(4);
     expect(reviewPosition(10, 0, 0)).toBe(10); // clamped
+  });
+});
+
+describe("reviewKeyAction", () => {
+  const k = (key: string, tag: string, editable = false) => reviewKeyAction({ key, tag, editable });
+  test("Enter saves from the card, its select or plain focus; not from buttons, inputs, textareas, editables", () => {
+    expect(k("Enter", "DIV")).toBe("save");
+    expect(k("Enter", "SELECT")).toBe("save");
+    expect(k("Enter", "BUTTON")).toBeNull();
+    expect(k("Enter", "INPUT")).toBeNull();
+    expect(k("Enter", "TEXTAREA")).toBeNull();
+    expect(k("Enter", "DIV", true)).toBeNull();
+  });
+  test("ArrowRight skips only from plain focus, never from form fields", () => {
+    expect(k("ArrowRight", "DIV")).toBe("skip");
+    expect(k("ArrowRight", "BUTTON")).toBe("skip");
+    for (const tag of ["SELECT", "INPUT", "TEXTAREA"]) expect(k("ArrowRight", tag)).toBeNull();
+    expect(k("ArrowRight", "DIV", true)).toBeNull();
+    expect(k("a", "DIV")).toBeNull();
   });
 });

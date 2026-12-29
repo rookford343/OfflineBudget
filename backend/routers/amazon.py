@@ -404,6 +404,26 @@ def _item_out(i: models.AmazonOrderItem, member_name: str, category_name: Option
     )
 
 
+def _untyped_query(db: Session, user_id: int, member_id: Optional[int], *cols):
+    if member_id is not None:
+        _member_or_404(db, user_id, member_id)
+    q = db.query(*cols).filter(
+        models.AmazonOrderItem.user_id == user_id, models.AmazonOrderItem.item_category_id.is_(None))
+    if member_id is not None:
+        q = q.filter(models.AmazonOrderItem.member_id == member_id)
+    return q
+
+
+@router.get("/items/untyped/count", response_model=schemas.AmazonUntypedCountOut)
+def count_untyped_items(
+    member_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    n = _untyped_query(db, user.id, member_id, func.count(models.AmazonOrderItem.id)).scalar()
+    return schemas.AmazonUntypedCountOut(count=n or 0)
+
+
 @router.get("/items/untyped", response_model=list[schemas.AmazonItemOut])
 def list_untyped_items(
     sort: Literal["amount", "date", "name"] = "amount",
@@ -411,15 +431,8 @@ def list_untyped_items(
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
-    if member_id is not None:
-        _member_or_404(db, user.id, member_id)
-    q = (
-        db.query(models.AmazonOrderItem, models.HouseholdMember.name)
-        .join(models.HouseholdMember, models.HouseholdMember.id == models.AmazonOrderItem.member_id)
-        .filter(models.AmazonOrderItem.user_id == user.id, models.AmazonOrderItem.item_category_id.is_(None))
-    )
-    if member_id is not None:
-        q = q.filter(models.AmazonOrderItem.member_id == member_id)
+    q = _untyped_query(db, user.id, member_id, models.AmazonOrderItem, models.HouseholdMember.name).join(
+        models.HouseholdMember, models.HouseholdMember.id == models.AmazonOrderItem.member_id)
     order = {
         "amount": models.AmazonOrderItem.item_total.desc(),
         "date": ITEM_DATE.desc(),

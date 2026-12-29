@@ -22,7 +22,8 @@ export interface AmazonSummary {
     percent: string;
     unmatched: { kind: "card" | "checking"; id: number; date: string; amount: string; description: string }[];
   };
-  wants_total: string;
+  /** null when the user has no "Wants" category. */
+  wants_total: string | null;
   wants_monthly_average: string | null;
 }
 
@@ -108,4 +109,12 @@ export function currentReviewItem<T extends { id: number }>(items: T[], skipped:
  */
 export function reviewPosition(total: number, itemsLeft: number, skippedCount: number): number {
   return Math.max(1, Math.min(total, total - itemsLeft + skippedCount + 1));
+}
+
+/** What a key press means inside the untyped review card (the card scopes the listener; this scopes the field). */
+export function reviewKeyAction(e: { key: string; tag: string; editable: boolean }): "save" | "skip" | null {
+  if (e.editable || e.tag === "INPUT" || e.tag === "TEXTAREA") return null;
+  if (e.key === "Enter") return e.tag === "BUTTON" ? null : "save";
+  if (e.key === "ArrowRight") return e.tag === "SELECT" ? null : "skip";
+  return null;
 }
