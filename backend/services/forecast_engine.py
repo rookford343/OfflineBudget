@@ -944,12 +944,16 @@ def build_forecast(
     include_unbilled_card_bills: bool = True,
     replan_overdue_card_payoffs: bool = True,
     size_keep_steps: bool = True,
+    keep_sizes_upto: date | None = None,
 ) -> list[ForecastEntry]:
     # `size_keep_steps=False` is only for the dry run that sizes a bonus
-    # allocation "keep" step (services/bonus_allocation.py): the walk treats
-    # keep steps as reserving 0. Every walk inside that dry run (this one's
-    # bridge included) is passed the flag too, so sizing never sizes another
-    # payout and its cost stays one dry run per payout.
+    # allocation "keep" step (services/bonus_allocation.py). With
+    # `keep_sizes_upto=d` (the sized payout's date) the walk gives payouts
+    # dated before d their real, memoized reserve and treats d and every later
+    # payout as reserving 0; without it every keep step reserves 0. Every walk
+    # inside that dry run (this one's bridge included) is passed both, so
+    # sizing never sizes the payout it is sizing or a later one and its cost
+    # stays one dry run per payout.
     # Imported here: the model reads this module's date helpers, so a
     # top-level import would be circular.
     from backend.services.card_payment_model import (
@@ -1223,7 +1227,7 @@ def build_forecast(
             proposal=proposal,
             include_unbilled_card_bills=include_unbilled_card_bills,
             replan_overdue_card_payoffs=replan_overdue_card_payoffs,
-            size_keep_steps=size_keep_steps,
+            size_keep_steps=size_keep_steps, keep_sizes_upto=keep_sizes_upto,
         )
         opening = bridge[-1].projected_balance if bridge else current_balance
         balance = opening - walked_actuals_sum
@@ -1334,6 +1338,7 @@ def build_forecast(
         allocation_transfers(
             db, user, start_date, end_date, override_map,
             overrides=overrides, proposal=proposal, size_keep_steps=size_keep_steps,
+            keep_sizes_upto=keep_sizes_upto,
         ) if user else {}
     )
 

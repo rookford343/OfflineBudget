@@ -367,11 +367,12 @@ def _keep_sizing(
     """How much of the payout on `d` must stay in `source_id` so its forecast
     never falls below the user's cushion (plus the step's extra floor) before
     the next bonus into the same account. Sized on a dry-run forecast that is
-    passed size_keep_steps=False, as is every walk inside it (its bridge
-    included), so sizing never sizes another payout: the cost is one dry run
-    per payout, not a tree of them. Because earlier payouts reserve nothing in
-    that walk, a later payout is sized from a lower start than the real walk
-    has, which only ever over-reserves."""
+    passed size_keep_steps=False and keep_sizes_upto=d, as is every walk
+    inside it (its bridge included). Payouts dated before `d` keep their own
+    (memoized) reserve in that walk, so the dry run starts from the balance the
+    real walk has; payout `d` and later ones reserve 0, so sizing never sizes
+    the payout it is sizing or a later one. Each payout is sized once per memo
+    lifetime: one dry run per payout, not a tree of them."""
     cache: dict = db.info.setdefault(_CACHE_KEY, {})
     overrides_key = tuple(sorted((o["recurring_item_id"], str(o["amount_delta"])) for o in overrides or []))
     key = (user.id, d, source_id, cfg.signature, overrides_key, id(proposal), date.today())
@@ -387,6 +388,7 @@ def _keep_sizing(
     entries = forecast_engine.build_forecast(
         db, user.id, source_id, d, span_end,
         overrides=overrides, proposal=proposal, size_keep_steps=False,
+        keep_sizes_upto=d,
     )
     if not entries:
         sizing = KeepSizing(Decimal("0"), Decimal("0"), None, None)
@@ -451,6 +453,7 @@ def allocation_transfers(
     db: Session, user: models.User, start: date, end: date,
     override_map: dict[int, Decimal] | None = None,
     *, overrides: list[dict] | None = None, proposal=None, size_keep_steps: bool = True,
+    keep_sizes_upto: date | None = None,
 ) -> dict[date, list[AllocationTransfer]]:
     """Every bonus payout in [start, end], grouped by (shifted payout date,
     source account) and split per the user's steps/shortfall settings.
@@ -461,15 +464,18 @@ def allocation_transfers(
     this always splitting the real, unmodified net. `overrides`/`proposal`
     are the same scenario inputs, handed on to keep sizing's dry-run forecast.
 
-    `size_keep_steps=False` makes every keep step reserve 0 -- the dry run
-    that sizes a keep step uses it (and passes it on to every walk inside the
-    dry run) so sizing never sizes another payout."""
+    `size_keep_steps=False` makes keep steps reserve 0 -- the dry run that
+    sizes a keep step uses it (and passes it on to every walk inside the dry
+    run) so sizing never sizes another payout. `keep_sizes_upto=d` exempts
+    payouts dated before `d`: they are sized as usual (a memo hit when sized
+    in date order), so a later payout's dry run starts from the balance the
+    real walk has. Payout `d` itself and later ones still reserve 0."""
     override_map = override_map or {}
     cfg = _load_config(db, user)
     if cfg is None:
         return {}
 
-    sizing_keep = size_keep_steps and any(s.kind == "keep" for s in cfg.steps)
+    sizing_keep = (size_keep_steps or keep_sizes_upto is not None) and any(s.kind == "keep" for s in cfg.steps)
     # Keep sizing needs the NEXT payout into each account, which may fall
     # after the window.
     scan_end = end + timedelta(days=_NEXT_PAYOUT_SCAN_DAYS + 1) if sizing_keep else end
@@ -477,12 +483,14 @@ def allocation_transfers(
     later = _later_payouts_by_source(all_groups)
 
     result: dict[date, list[AllocationTransfer]] = {}
-    for (d, source_account_id), total in all_groups.items():
+    # Date order: each payout's dry run then finds the earlier ones memoized.
+    for (d, source_account_id), total in sorted(all_groups.items(), key=lambda kv: kv[0]):
         if d > end:
             continue
+        sizes_this = size_keep_steps or (keep_sizes_upto is not None and d < keep_sizes_upto)
         legs, _ = _split_group(
             db, user, cfg, d, source_account_id, total, later.get(source_account_id, []),
-            overrides, proposal, size_keep_steps,
+            overrides, proposal, sizes_this,
         )
         for dest_account_id, amount in legs:
             if dest_account_id == source_account_id:

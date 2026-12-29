@@ -142,11 +142,11 @@ export function describePayoutPreview(
     if (k.reason === "covered") {
       parts.push(`${fmt(Number(k.amount))} stays in checking to cover the low of ${lowText}`);
     } else if (k.reason === "partial") {
-      const short = `which needs ${fmt(Number(k.need))} (the bonus is too small, or the steps before the keep step take`;
+      const cause = "(the bonus is too small, or the steps before the keep step take";
       parts.push(
         Number(k.amount) > 0
-          ? `${fmt(Number(k.amount))} stays in checking toward the low of ${lowText}, ${short} the rest)`
-          : `nothing can be kept toward the low of ${lowText}, ${short} it all)`,
+          ? `${fmt(Number(k.amount))} stays in checking toward the low of ${lowText}, which needs ${fmt(Number(k.need))} more ${cause} the rest)`
+          : `nothing can be kept toward the low of ${lowText}, which needs ${fmt(Number(k.need))} ${cause} it all)`,
       );
     } else {
       parts.push(`nothing extra is kept, since the low of ${lowText} stays above your cushion`);

@@ -556,8 +556,46 @@ def test_two_consecutive_keep_payouts_are_each_sized_to_their_own_range(db_sessi
     oct_day = date(2027, 10, 15)
     # April: rents May-Oct (6 x 300) -> low -800 -> need 1,800 -> keep 2,000.
     assert _to(result, BONUS_DAY, savings.id) == Decimal("7000.00")
-    # October is sized on a dry run in which April's keep reserves 0 (a dry run
-    # never sizes), so it covers the October-to-April range from a lower start.
-    assert _to(result, oct_day, savings.id) == Decimal("5000.00")
+    # October's dry run starts from the balance the real walk has: April's
+    # 2,000 reserve is in it. 1,000 + 2,000 - 6 rents = 1,200 on Oct 15, then
+    # 6 rents (Nov-Apr) -> low -600 -> need 1,600 -> keep 2,000.
+    assert _to(result, oct_day, savings.id) == Decimal("7000.00")
     assert _low_after(db_session, user, checking, BONUS_DAY, oct_day) >= cushion_for(user)
     assert _low_after(db_session, user, checking, oct_day, NEXT_BONUS_DAY) >= cushion_for(user)
+
+
+def _yearly_scenario(db, name):
+    """Payouts Apr 15 2027, Apr 14 2028, Apr 13 2029; 300 rent on the 1st."""
+    user, checking, mm, savings, _ = _scenario(db, name)
+    plan = db.query(models.BonusPlan).filter_by(user_id=user.id).one()
+    for y in (2029, 2030):
+        db.add(models.BonusPlanYear(plan_id=plan.id, year=y, gross_amount=Decimal("20000")))
+    db.commit()
+    return user, checking, mm, savings
+
+
+def test_a_later_payout_is_sized_from_the_balance_the_real_walk_has(db_session):
+    user, checking, mm, savings = _yearly_scenario(db_session, "y1")
+    second = date(2028, 4, 14)
+    third = date(2029, 4, 13)
+    result = allocation_transfers(db_session, user, date(2027, 1, 1), date(2028, 12, 31))
+    # Year 1 is unchanged: low -2,600 -> need 3,600 -> keep 4,000.
+    assert _to(result, BONUS_DAY, savings.id) == Decimal("5000.00")
+    # Year 2: 1,000 + 4,000 - 12 rents = 1,400 on Apr 14 2028, low 1,400 - 3,600
+    # = -2,200 -> need 3,200 -> keep 4,000 (was 8,000: year 1's reserve ignored).
+    assert _to(result, second, savings.id) == Decimal("5000.00")
+    cushion = cushion_for(user)
+    low1 = _low_after(db_session, user, checking, BONUS_DAY, second)
+    low2 = _low_after(db_session, user, checking, second, third)
+    step = Decimal("1000")
+    assert cushion <= low1 <= cushion + step
+    assert cushion <= low2 <= cushion + step, "year 2 over-reserved by roughly year 1's reserve"
+
+
+def test_consecutive_payouts_are_sized_once_each(db_session, monkeypatch):
+    user, checking, mm, savings = _yearly_scenario(db_session, "y2")
+    calls = _spy_build_forecast(monkeypatch)
+    allocation_transfers(db_session, user, date(2027, 1, 1), date(2029, 12, 31))
+    dry_runs = sum(1 for flag, _ in calls if flag is False)
+    # 3 payouts, one dry run + its bridge each; nothing is sized twice.
+    assert dry_runs <= 6, f"{dry_runs} dry runs"

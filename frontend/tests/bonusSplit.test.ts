@@ -137,7 +137,7 @@ describe("keep steps and the server preview", () => {
       names, money, day,
     );
     expect(text).toBe(
-      "$5,000.00 to Money Market, $9,000.00 stays in checking toward the low of \u2212$8,600.00 on Sep 25, 2027, which needs $9,600.00 (the bonus is too small, or the steps before the keep step take the rest).",
+      "$5,000.00 to Money Market, $9,000.00 stays in checking toward the low of \u2212$8,600.00 on Sep 25, 2027, which needs $9,600.00 more (the bonus is too small, or the steps before the keep step take the rest).",
     );
   });
 
