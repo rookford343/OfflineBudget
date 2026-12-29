@@ -74,6 +74,10 @@ class ParsedItem:
 @dataclass(frozen=True)
 class ParsedRefund:
     order_id: str
+    # Position among ALL of this order's refund rows in file order (pending,
+    # other-site and unreadable ones included), so a row that changes status
+    # between exports never renumbers the others. Part of the dedupe key.
+    line_no: int
     asin: str | None
     amount: Decimal
     refund_date: date
@@ -105,6 +109,7 @@ class _Counter:
         self.raw_rows = 0
         self.rows_skipped = 0
         self.lines: dict[str, int] = {}
+        self.refund_lines: dict[str, int] = {}
 
     def tick(self) -> None:
         """Count every raw CSV line (blank ones too) toward the row cap."""
@@ -309,18 +314,24 @@ def _parse_refunds(index, reader, counter: _Counter, refunds: list[ParsedRefund]
 
     for row in _rows(reader, counter):
         counter.read_row()
+        order_id = _cell(row, c_order)
+        if not order_id or len(order_id) > MAX_ORDER_ID:
+            counter.rows_skipped += 1
+            continue
+        # Numbered before any filtering, like order lines.
+        line_no = counter.refund_lines.get(order_id, 0)
+        counter.refund_lines[order_id] = line_no + 1
         if c_status is not None and not _refund_completed(_cell(row, c_status)):
             continue
         if _excluded_site(_cell(row, c_site)):
             counter.rows_skipped += 1
             continue
-        order_id = _cell(row, c_order)
         amount = _parse_money(_cell(row, c_amount))
         refund_date = next((d for d in (_parse_date(_cell(row, c)) for c in date_cols) if d), None)
-        if not order_id or len(order_id) > MAX_ORDER_ID or amount is None or refund_date is None:
+        if amount is None or refund_date is None:
             counter.rows_skipped += 1
             continue
-        refunds.append(ParsedRefund(order_id, _clean_asin(_cell(row, c_asin)), amount, refund_date))
+        refunds.append(ParsedRefund(order_id, line_no, _clean_asin(_cell(row, c_asin)), amount, refund_date))
 
 
 def _parse_csv(content: bytes, counter: _Counter, items: list, refunds: list) -> None:

@@ -129,7 +129,8 @@ def test_since_filter_keeps_30_day_overlap(client, member, db_session):
 def test_identical_refunds_are_distinct_and_reimport_skips(client, member, db_session):
     pv = _preview(client, member, *ROWS)
     refund = {"order_id": "111-0000000-0000001", "asin": None, "amount": "4.00", "refund_date": "2026-12-20"}
-    body = {"member_id": member.id, "items": pv["items"], "refunds": [refund, refund]}
+    body = {"member_id": member.id, "items": pv["items"],
+            "refunds": [{**refund, "line_no": 0}, {**refund, "line_no": 1}]}
     r = client.post("/amazon/confirm", json=body)
     assert r.status_code == 200, r.text
     rows = db_session.query(models.AmazonRefund).order_by(models.AmazonRefund.line_no).all()
@@ -226,3 +227,43 @@ def test_refund_table_with_rows_is_not_dropped():
     database_module.rebuild_amazon_tables_if_old(eng)
     with eng.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM amazon_refunds")).scalar() == 1
+
+
+REFUND_HEADER = "Order ID,Refund Amount,Refund Date,Reversal Status\n"
+
+
+def _refund_preview(client, member, body):
+    files = {"file": ("refunds.csv", (REFUND_HEADER + body).encode(), "text/csv")}
+    r = client.post("/amazon/preview", data={"member_id": member.id}, files=files)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_pending_refund_completing_later_neither_duplicates_nor_loses(client, member, db_session):
+    first = "111-1,$5.00,2026-12-16,Pending\n111-1,$6.00,2026-12-17,Completed\n"
+    assert _confirm(client, member, _refund_preview(client, member, first)).status_code == 200
+    later = first.replace("Pending", "Completed")
+    assert _confirm(client, member, _refund_preview(client, member, later)).status_code == 200
+    got = sorted((r.line_no, r.amount) for r in db_session.query(models.AmazonRefund))
+    assert got == [(0, Decimal("5.00")), (1, Decimal("6.00"))]
+
+
+def test_unshipped_item_missing_from_a_later_file_is_removed(client, member, db_session):
+    """An unshipped line that a later export of the same order no longer has
+    (it was cancelled) stops counting as spend. Shipped lines, and orders the
+    new file doesn't mention, are kept."""
+    rows = ROWS + ("111-0000000-0000003,2026-12-07,,Pending Thing,1,7.00,B000TEST04,",)
+    _confirm(client, member, _preview(client, member, *rows))
+    later = (
+        "111-0000000-0000001,2026-12-01,2026-12-02,Widget,1,10.00,B000TEST01,Kitchen",  # Gadget cancelled
+        "111-0000000-0000002,2026-12-05,2026-12-06,Paper Towel Pack,1,20.00,B000TEST03,",
+    )
+    assert _confirm(client, member, _preview(client, member, *later)).status_code == 200
+    names = sorted(i.product_name for i in db_session.query(models.AmazonOrderItem))
+    assert names == ["Paper Towel Pack", "Pending Thing", "Widget"]
+    # A shipped line absent from a later file is history, not a cancellation.
+    only_gone = ("111-0000000-0000001,2026-12-01,2026-12-02,Other Line,1,1.00,B000TEST05,",)
+    db_session.query(models.AmazonOrderItem).filter_by(product_name="Widget").update({"line_no": 5})
+    db_session.commit()
+    _confirm(client, member, _preview(client, member, *only_gone))
+    assert "Widget" in {i.product_name for i in db_session.query(models.AmazonOrderItem)}

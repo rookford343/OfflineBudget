@@ -3171,8 +3171,9 @@ class AmazonItemIn(BaseModel):
 
 class AmazonRefundIn(BaseModel):
     order_id: str = Field(min_length=1, max_length=32)
-    # Index within the order in file order; assigned by the server.
-    line_no: int = Field(default=0, ge=0, le=100000)
+    # Position among all of the order's refund rows in the export, as the
+    # preview returned it; the dedupe key with order_id.
+    line_no: int = Field(ge=0, le=100000)
     asin: Optional[str] = Field(default=None, max_length=16)
     amount: Decimal = Field(ge=Decimal("-1000000000"), le=Decimal("1000000000"))
     refund_date: date

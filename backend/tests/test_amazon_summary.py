@@ -192,3 +192,23 @@ def test_items_endpoint_filters_and_owner_scoped(client, db_session, test_user, 
     assert {m["month"]: Decimal(m["total"]) for m in _months(client)["months"]} == {
         "2026-09": Decimal("9.00"), "2026-10": Decimal("30.00")}
     assert client.get("/amazon/items", params={"month": "2026-13"}).status_code == 422
+
+
+def test_refund_without_asin_takes_its_orders_single_type(client, db_session, test_user, member, imp):
+    """Real refunds carry no ASIN: one typed like its order when every item
+    in that order shares one type, else Uncategorized."""
+    home = _category(db_session, test_user, "Home")
+    toys = _category(db_session, test_user, "Toys")
+    one_type = _item(db_session, test_user, member, imp, "30.00", cat=home.id, asin="A1")
+    second = _item(db_session, test_user, member, imp, "5.00", cat=home.id, asin="A2")
+    second.order_id, second.line_no = one_type.order_id, 2
+    mixed = _item(db_session, test_user, member, imp, "20.00", cat=home.id, asin="A3")
+    other = _item(db_session, test_user, member, imp, "8.00", cat=toys.id, asin="A4")
+    other.order_id, other.line_no = mixed.order_id, 2
+    for n, (order, amount) in enumerate(((one_type.order_id, "4.00"), (mixed.order_id, "3.00"))):
+        db_session.add(models.AmazonRefund(
+            user_id=test_user.id, member_id=member.id, import_id=imp.id, order_id=order, line_no=n,
+            asin="", amount=Decimal(amount), refund_date=date(2026, 10, 9)))
+    db_session.commit()
+    types = {x["name"]: Decimal(x["total"]) for x in _months(client)["months"][0]["by_type"]}
+    assert types == {"Home": Decimal("51.00"), "Toys": Decimal("8.00"), "Uncategorized": Decimal("-3.00")}

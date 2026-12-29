@@ -36,17 +36,6 @@ def _member_or_404(db: Session, user_id: int, member_id: int) -> models.Househol
     return owned_or_404(db, models.HouseholdMember, member_id, user_id, "Household member not found")
 
 
-def _numbered_refunds(refunds: list[schemas.AmazonRefundIn]) -> list[schemas.AmazonRefundIn]:
-    """line_no = position of the refund within its order, in file order."""
-    seen: dict[str, int] = {}
-    out = []
-    for r in refunds:
-        n = seen.get(r.order_id, 0)
-        seen[r.order_id] = n + 1
-        out.append(r.model_copy(update={"line_no": n}))
-    return out
-
-
 @router.post("/preview", response_model=schemas.AmazonPreviewOut)
 async def preview_amazon(
     file: UploadFile = File(...),
@@ -69,10 +58,11 @@ async def preview_amazon(
         )
         for p in parsed_items
     ]
-    refunds = _numbered_refunds([
-        schemas.AmazonRefundIn(order_id=p.order_id, asin=p.asin, amount=p.amount, refund_date=p.refund_date)
+    refunds = [
+        schemas.AmazonRefundIn(order_id=p.order_id, line_no=p.line_no, asin=p.asin, amount=p.amount,
+                               refund_date=p.refund_date)
         for p in parsed_refunds
-    ])
+    ]
     existing = {
         (o, n)
         for o, n in db.query(models.AmazonOrderItem.order_id, models.AmazonOrderItem.line_no).filter(
@@ -140,6 +130,16 @@ def confirm_amazon(
     db.add(imp)
     db.flush()
 
+    # A line still unshipped from an earlier import that this file's copy of
+    # the same order no longer has was cancelled (the parser drops cancelled
+    # lines): remove it so it stops counting as spend. Shipped lines are kept.
+    file_keys = {(it.order_id, it.line_no) for it in body.items}
+    file_orders = {order_id for order_id, _ in file_keys}
+    for key, row in list(existing.items()):
+        if row.ship_date is None and key[0] in file_orders and key not in file_keys:
+            db.delete(row)
+            del existing[key]
+
     added: list[models.AmazonOrderItem] = []
     updated = skipped = 0
     seen: set[tuple[str, int]] = set()
@@ -169,10 +169,11 @@ def confirm_amazon(
         else:
             skipped += 1
 
-    for r in _numbered_refunds(body.refunds):
+    for r in body.refunds:
         if (r.order_id, r.line_no) in existing_refunds:
             skipped += 1
             continue
+        existing_refunds.add((r.order_id, r.line_no))
         db.add(models.AmazonRefund(
             user_id=user.id, member_id=member.id, import_id=imp.id, order_id=r.order_id,
             line_no=r.line_no, asin=r.asin or "", amount=r.amount, refund_date=r.refund_date,

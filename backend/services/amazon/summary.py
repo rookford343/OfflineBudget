@@ -85,14 +85,25 @@ def build_summary(db: Session, user_id: int, start: date, end: date) -> schemas.
                 models.AmazonRefund.refund_date >= start, models.AmazonRefund.refund_date <= end)
         .all()
     )
-    # A refund is typed like the item it refunds (same order + ASIN), else Uncategorized.
+    # A refund is typed like the item it refunds (same order + ASIN). Real
+    # refunds carry no ASIN, so failing that it takes its order's type when
+    # every item in the order shares one; otherwise Uncategorized.
     refund_cat: dict[tuple[int, str, str], int | None] = {}
+    order_cats: dict[tuple[int, str], set[int | None]] = {}
     if refunds:
         for it in db.query(models.AmazonOrderItem).filter(
             models.AmazonOrderItem.user_id == user_id,
             models.AmazonOrderItem.order_id.in_({r.order_id for r in refunds}),
         ):
             refund_cat.setdefault((it.member_id, it.order_id, it.asin or ""), it.item_category_id)
+            order_cats.setdefault((it.member_id, it.order_id), set()).add(it.item_category_id)
+
+    def refund_type(r: models.AmazonRefund) -> int | None:
+        key = (r.member_id, r.order_id, r.asin or "")
+        if key in refund_cat:
+            return refund_cat[key]
+        cats_in_order = order_cats.get((r.member_id, r.order_id), set())
+        return next(iter(cats_in_order)) if len(cats_in_order) == 1 else None
 
     by_member: dict[str, dict[int, Decimal]] = {}
     by_type: dict[str, dict[int | None, Decimal]] = {}
@@ -109,7 +120,7 @@ def build_summary(db: Session, user_id: int, start: date, end: date) -> schemas.
     for r in refunds:
         month = _month_key(r.refund_date)
         amount = Decimal(r.amount)
-        add(month, r.member_id, refund_cat.get((r.member_id, r.order_id, r.asin or "")), -amount)
+        add(month, r.member_id, refund_type(r), -amount)
         refunded[month] = refunded.get(month, ZERO) + amount
 
     def type_row(cat_id: int | None, total: Decimal) -> schemas.AmazonTypeMonth:

@@ -249,3 +249,22 @@ def test_overlong_fields_fit_the_columns():
     assert len(items[0].product_name) == 512
     assert items[0].asin is None
     assert meta.rows_skipped == 1
+
+
+def test_refund_line_no_counts_every_row_of_its_order():
+    """A refund's number within its order is its position among ALL that
+    order's rows, so a pending refund that later completes never shifts the
+    numbers of the refunds after it."""
+    header = "Order ID,Refund Amount,Refund Date,Reversal Status\n"
+    pending_then = header + (
+        "111-1,$5.00,2026-03-16,Pending\n"
+        "222-2,$1.00,2026-03-16,Completed\n"
+        "111-1,$6.00,2026-03-17,Completed\n"
+    )
+    _, refunds, _ = parse_export(pending_then.encode(), "refunds.csv")
+    assert [(r.order_id, r.line_no, r.amount) for r in refunds] == [
+        ("222-2", 0, Decimal("1.00")), ("111-1", 1, Decimal("6.00"))]
+    completed_now = pending_then.replace("Pending", "Completed")
+    _, refunds, _ = parse_export(completed_now.encode(), "refunds.csv")
+    assert [(r.order_id, r.line_no, r.amount) for r in refunds] == [
+        ("111-1", 0, Decimal("5.00")), ("222-2", 0, Decimal("1.00")), ("111-1", 1, Decimal("6.00"))]
