@@ -88,3 +88,16 @@ export function categoryLabel(flat: { id: number; name: string; parentName?: str
   if (!c) return `#${id}`;
   return c.parentName ? `${c.parentName} › ${c.name}` : c.name;
 }
+
+/** The untyped item to show next: the first in the queue that wasn't skipped. */
+export function currentReviewItem<T extends { id: number }>(items: T[], skipped: Set<number>): T | null {
+  return items.find((i) => !skipped.has(i.id)) ?? null;
+}
+
+/**
+ * 1-based position of the current card. `total` is the queue size when the review opened;
+ * items saved (or typed by ASIN propagation) have left `itemsLeft`, skipped ones stay but count as handled.
+ */
+export function reviewPosition(total: number, itemsLeft: number, skippedCount: number): number {
+  return Math.max(1, Math.min(total, total - itemsLeft + skippedCount + 1));
+}

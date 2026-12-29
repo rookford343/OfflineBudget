@@ -316,6 +316,8 @@ export const amazonApi = {
   summary: (start: string, end: string) => api.get("/amazon/summary", { params: { start, end } }).then((r) => r.data),
   items: (params: { month: string; member_id?: number; category_id?: number }) =>
     api.get("/amazon/items", { params }).then((r) => r.data),
+  untyped: (params: { sort?: "amount" | "date" | "name"; member_id?: number }) =>
+    api.get("/amazon/items/untyped", { params }).then((r) => r.data),
 };
 
 // ── Admin ─────────────────────────────────────────────────────────────────────

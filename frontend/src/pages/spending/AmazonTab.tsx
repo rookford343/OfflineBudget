@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { amazonApi, categoriesApi } from "../../api";
+import AmazonUntypedReview from "./AmazonUntypedReview";
 import { fmt, fmtDate } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { flattenCategories, sortCategoryList } from "../../lib/selectOptions";
@@ -30,6 +31,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
   const [showUnmatched, setShowUnmatched] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [ruleCat, setRuleCat] = useState("");
+  const [reviewing, setReviewing] = useState(false);
 
   const { data: summary, isLoading, isError } = useQuery<AmazonSummary>({
     queryKey: ["amazon-summary", start, end],
@@ -59,7 +61,10 @@ export default function AmazonTab({ start, end, ct }: Props) {
     enabled: !!month,
   });
 
+  // Count for the button and coverage card (no month filter, all people).
+  const { data: untypedAll = [] } = useQuery<any[]>({ queryKey: ["amazon-untyped", "amount", ""], queryFn: () => amazonApi.untyped({ sort: "amount" }) });
   const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["amazon-untyped"] });
     qc.invalidateQueries({ queryKey: ["amazon-summary"] });
     qc.invalidateQueries({ queryKey: ["amazon-items"] });
   };
@@ -187,6 +192,16 @@ export default function AmazonTab({ start, end, ct }: Props) {
         <p>
           {maskMoneyText(hidden, `Imported orders explain ${fmt(cov.explained_total)} of ${fmt(cov.amazon_charges_total)} in Amazon charges (${cov.percent}%).`)}
         </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-gray-500 dark:text-gray-400">
+            {untypedAll.length === 0 ? "Every item has a type." : `${untypedAll.length} item${untypedAll.length === 1 ? "" : "s"} still untyped.`}
+          </span>
+          {untypedAll.length > 0 && (
+            <button type="button" className="text-indigo-600 dark:text-indigo-300 underline max-lg:min-h-[44px]" onClick={() => setReviewing(true)}>
+              Untyped ({untypedAll.length})
+            </button>
+          )}
+        </div>
         {cov.unmatched.length > 0 && (
           <>
             <button type="button" className="mt-2 flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-300 max-lg:min-h-[44px]"
@@ -207,6 +222,11 @@ export default function AmazonTab({ start, end, ct }: Props) {
           </>
         )}
       </div>
+
+      {reviewing && (
+        <AmazonUntypedReview members={summary.members} catOptions={catOptions} flatCats={flatCats} money={money}
+          onClose={() => setReviewing(false)} />
+      )}
 
       {month && (
         <div className="card">

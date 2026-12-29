@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { categoryLabel, selectedMonth, stackRows, tooltipEntries, type AmazonSummary } from "./amazonSummary";
+import { categoryLabel, currentReviewItem, reviewPosition, selectedMonth, stackRows, tooltipEntries, type AmazonSummary } from "./amazonSummary";
 
 const summary: AmazonSummary = {
   months: [
@@ -101,5 +101,21 @@ describe("categoryLabel", () => {
     expect(categoryLabel(flat, 2)).toBe("Household › Home");
     expect(categoryLabel(flat, 1)).toBe("Household");
     expect(categoryLabel(flat, 99)).toBe("#99");
+  });
+});
+
+describe("untyped review queue", () => {
+  const items = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  test("current is the first item not skipped; none when all skipped or empty", () => {
+    expect(currentReviewItem(items, new Set())?.id).toBe(1);
+    expect(currentReviewItem(items, new Set([1]))?.id).toBe(2);
+    expect(currentReviewItem(items, new Set([1, 2, 3]))).toBeNull();
+    expect(currentReviewItem([], new Set())).toBeNull();
+  });
+  test("progress counts saved/propagated and skipped as done", () => {
+    expect(reviewPosition(87, 87, 0)).toBe(1);
+    expect(reviewPosition(87, 75, 0)).toBe(13); // 12 handled (some by ASIN propagation)
+    expect(reviewPosition(10, 8, 1)).toBe(4);
+    expect(reviewPosition(10, 0, 0)).toBe(10); // clamped
   });
 });

@@ -368,3 +368,49 @@ def test_rule_apply_and_preview_are_owner_scoped(client, member, db_session, tes
     foreign = make_client(db_session, stranger)
     assert foreign.post(f"/amazon/rules/{rule.id}/apply").status_code == 404
     assert foreign.get(f"/amazon/rules/{rule.id}/preview").status_code == 404
+
+
+# --- untyped review ---------------------------------------------------------
+
+def test_untyped_items_sorted_filtered_and_owner_scoped(client, member, db_session, test_user):
+    cat = _category(db_session, test_user, "Home")
+    other = models.HouseholdMember(user_id=test_user.id, name="Sam")
+    db_session.add(other)
+    db_session.commit()
+    _seed_items(db_session, test_user, member, [
+        ("Zeta", "A1", None), ("alpha", "A2", None), ("Typed", "A3", cat.id), ("Mid", "A4", None),
+    ])
+    _seed_items(db_session, test_user, other, [("Sam thing", "A9", None)])
+    # another user's untyped item never appears
+    stranger = models.User(username="stranger", hashed_password="x", display_name="S")
+    db_session.add(stranger)
+    db_session.commit()
+    sm = models.HouseholdMember(user_id=stranger.id, name="X")
+    db_session.add(sm)
+    db_session.commit()
+    _seed_items(db_session, stranger, sm, [("Secret", "S1", None)])
+
+    def names(**params):
+        r = client.get("/amazon/items/untyped", params=params)
+        assert r.status_code == 200, r.text
+        return [i["product_name"] for i in r.json()]
+
+    assert names() == ["Mid", "alpha", "Zeta", "Sam thing"]  # largest first; ties by id
+    assert names(sort="amount") == ["Mid", "alpha", "Zeta", "Sam thing"]
+    assert names(sort="date") == ["Mid", "alpha", "Zeta", "Sam thing"]  # newest first
+    assert names(sort="name") == ["alpha", "Mid", "Sam thing", "Zeta"]
+    assert names(member_id=other.id) == ["Sam thing"]
+    assert client.get("/amazon/items/untyped", params={"member_id": sm.id}).status_code == 404
+    assert client.get("/amazon/items/untyped", params={"sort": "bogus"}).status_code == 422
+    first = client.get("/amazon/items/untyped").json()[0]
+    assert {"id", "member_name", "order_date", "product_name", "item_total", "asin", "department"} <= first.keys()
+
+
+def test_saving_a_type_drops_same_asin_items_from_untyped(client, member, db_session, test_user):
+    cat = _category(db_session, test_user, "Home")
+    first, _twin, _lone = _seed_items(db_session, test_user, member, [
+        ("Soap", "A1", None), ("Soap again", "A1", None), ("Lamp", "A2", None),
+    ])
+    assert len(client.get("/amazon/items/untyped").json()) == 3
+    client.patch(f"/amazon/items/{first.id}", json={"category_id": cat.id, "remember": True})
+    assert [i["product_name"] for i in client.get("/amazon/items/untyped").json()] == ["Lamp"]

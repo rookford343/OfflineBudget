@@ -3327,3 +3327,4 @@ class AmazonItemOut(BaseModel):
     category_id: Optional[int] = None
     category_name: Optional[str] = None
     asin: Optional[str] = None
+    department: Optional[str] = None

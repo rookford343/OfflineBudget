@@ -2,9 +2,10 @@
 Nothing here touches budgets, forecasts or any transaction row."""
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -392,6 +393,42 @@ def amazon_summary(
     return build_summary(db, user.id, start, end)
 
 
+UNTYPED_LIMIT = 1000
+
+
+def _item_out(i: models.AmazonOrderItem, member_name: str, category_name: Optional[str]) -> schemas.AmazonItemOut:
+    return schemas.AmazonItemOut(
+        id=i.id, member_name=member_name, order_date=i.order_date, charge_date=i.charge_date,
+        product_name=i.product_name, quantity=i.quantity, item_total=i.item_total,
+        category_id=i.item_category_id, category_name=category_name, asin=i.asin, department=i.department,
+    )
+
+
+@router.get("/items/untyped", response_model=list[schemas.AmazonItemOut])
+def list_untyped_items(
+    sort: Literal["amount", "date", "name"] = "amount",
+    member_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    if member_id is not None:
+        _member_or_404(db, user.id, member_id)
+    q = (
+        db.query(models.AmazonOrderItem, models.HouseholdMember.name)
+        .join(models.HouseholdMember, models.HouseholdMember.id == models.AmazonOrderItem.member_id)
+        .filter(models.AmazonOrderItem.user_id == user.id, models.AmazonOrderItem.item_category_id.is_(None))
+    )
+    if member_id is not None:
+        q = q.filter(models.AmazonOrderItem.member_id == member_id)
+    order = {
+        "amount": models.AmazonOrderItem.item_total.desc(),
+        "date": ITEM_DATE.desc(),
+        "name": func.lower(models.AmazonOrderItem.product_name),
+    }[sort]
+    rows = q.order_by(order, models.AmazonOrderItem.id).limit(UNTYPED_LIMIT).all()
+    return [_item_out(i, mname, None) for i, mname in rows]
+
+
 @router.get("/items", response_model=list[schemas.AmazonItemOut])
 def list_items(
     month: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
@@ -416,11 +453,4 @@ def list_items(
     if category_id is not None:
         q = q.filter(models.AmazonOrderItem.item_category_id == category_id)
     rows = q.order_by(models.AmazonOrderItem.item_total.desc(), models.AmazonOrderItem.id).limit(500).all()
-    return [
-        schemas.AmazonItemOut(
-            id=i.id, member_name=mname, order_date=i.order_date, charge_date=i.charge_date,
-            product_name=i.product_name, quantity=i.quantity, item_total=i.item_total,
-            category_id=i.item_category_id, category_name=cname, asin=i.asin,
-        )
-        for i, mname, cname in rows
-    ]
+    return [_item_out(i, mname, cname) for i, mname, cname in rows]
