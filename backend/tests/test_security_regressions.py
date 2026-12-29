@@ -1943,3 +1943,29 @@ def test_amazon_body_cap_chunked_reaches_handler_through_real_stack(db_session, 
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_db, None)
     assert r.status_code == 413
+
+
+def test_amazon_items_filters_refuse_another_users_member_and_category(db_session, test_user):
+    """/amazon/items 404s a member_id or category_id owned by another user,
+    so the filters can't probe or list someone else's Amazon data."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend import models
+    from backend.dependencies import get_current_user
+    from backend.routers import amazon as amazon_router
+
+    stranger = models.User(username="amz-stranger", hashed_password="x", display_name="S")
+    db_session.add(stranger)
+    db_session.commit()
+    member = models.HouseholdMember(user_id=stranger.id, name="Eve")
+    cat = models.Category(user_id=stranger.id, name="Theirs", type=models.CategoryType.expense)
+    db_session.add_all([member, cat])
+    db_session.commit()
+    app = FastAPI()
+    app.include_router(amazon_router.router)
+    app.dependency_overrides[amazon_router.get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    client = TestClient(app)
+    assert client.get("/amazon/items", params={"month": "2026-10", "member_id": member.id}).status_code == 404
+    assert client.get("/amazon/items", params={"month": "2026-10", "category_id": cat.id}).status_code == 404

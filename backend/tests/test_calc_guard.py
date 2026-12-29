@@ -77,6 +77,7 @@ PRESENTATIONAL_OR_WRITER = {
     "routers/spending.py:tax_summary": "total line of the tax export",
     "routers/spending.py:tax_estimate": "tax domain: sums the year's deductible transactions as an input to estimate_taxes",
     "routers/forecast.py:get_monthly_summary": "opening balance read off a forecast day (custom range)",
+    "services/amazon/summary.py:_coverage": "Amazon context only: totals Amazon charges and the ones imported orders explain; feeds no budget figure",
     "services/metric_diff.py:_total": "matches a split pending charge to its posted rows; not a headline figure",
     "services/metric_diff.py:_group": "sums a grouped cause's own items only to rank it against other causes by "
                                        "size; never read by summarize() or headline() for display",

@@ -3251,3 +3251,67 @@ class AmazonRuleOut(BaseModel):
 
 class AmazonLastImportOut(BaseModel):
     order_date: Optional[date] = None
+
+
+class AmazonMemberMonth(BaseModel):
+    member_id: int
+    name: str
+    total: Decimal
+
+
+class AmazonTypeMonth(BaseModel):
+    category_id: Optional[int] = None
+    name: str
+    color: Optional[str] = None
+    total: Decimal
+
+
+class AmazonSummaryMonth(BaseModel):
+    month: str
+    total: Decimal  # net of refunds
+    refunds: Decimal  # positive amount refunded in this month
+    by_member: list[AmazonMemberMonth]
+    by_type: list[AmazonTypeMonth]
+
+
+class AmazonSummaryMember(BaseModel):
+    member_id: int
+    name: str
+    total: Decimal
+    # Mean over the full (non-current) months in the range; None if there are none.
+    monthly_average: Optional[Decimal] = None
+    last_import_date: Optional[date] = None
+
+
+class AmazonUnmatchedCharge(BaseModel):
+    kind: Literal["card", "checking"]
+    id: int
+    date: date
+    amount: Decimal
+    description: str
+
+
+class AmazonCoverage(BaseModel):
+    amazon_charges_total: Decimal
+    explained_total: Decimal
+    percent: Decimal
+    unmatched: list[AmazonUnmatchedCharge]
+
+
+class AmazonSummaryOut(BaseModel):
+    months: list[AmazonSummaryMonth]
+    members: list[AmazonSummaryMember]
+    coverage: AmazonCoverage
+
+
+class AmazonItemOut(BaseModel):
+    id: int
+    member_name: str
+    order_date: date
+    charge_date: Optional[date] = None
+    product_name: str
+    quantity: int
+    item_total: Decimal
+    category_id: Optional[int] = None
+    category_name: Optional[str] = None
+    asin: Optional[str] = None

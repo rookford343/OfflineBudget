@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,7 @@ from backend import models, schemas
 from backend.dependencies import get_current_user, get_db
 from backend.routers._shared import owned_or_404
 from backend.services.amazon.match import _build_shipments, rematch
+from backend.services.amazon.summary import ITEM_DATE, build_summary, month_bounds
 from backend.services.amazon.parse import AmazonParseError, parse_export
 from backend.services.amazon.types import assign_types, seed_default_rules, set_item_type
 
@@ -334,3 +335,49 @@ def last_import(
         .scalar()
     )
     return schemas.AmazonLastImportOut(order_date=latest)
+
+
+@router.get("/summary", response_model=schemas.AmazonSummaryOut)
+def amazon_summary(
+    start: date = Query(...),
+    end: date = Query(...),
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    if end < start:
+        raise HTTPException(status_code=422, detail="end must not be before start")
+    return build_summary(db, user.id, start, end)
+
+
+@router.get("/items", response_model=list[schemas.AmazonItemOut])
+def list_items(
+    month: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    member_id: Optional[int] = None,
+    category_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    if member_id is not None:
+        _member_or_404(db, user.id, member_id)
+    if category_id is not None:
+        owned_or_404(db, models.Category, category_id, user.id, "Category not found")
+    first, last = month_bounds(month)
+    q = (
+        db.query(models.AmazonOrderItem, models.HouseholdMember.name, models.Category.name)
+        .join(models.HouseholdMember, models.HouseholdMember.id == models.AmazonOrderItem.member_id)
+        .outerjoin(models.Category, models.Category.id == models.AmazonOrderItem.item_category_id)
+        .filter(models.AmazonOrderItem.user_id == user.id, ITEM_DATE >= first, ITEM_DATE <= last)
+    )
+    if member_id is not None:
+        q = q.filter(models.AmazonOrderItem.member_id == member_id)
+    if category_id is not None:
+        q = q.filter(models.AmazonOrderItem.item_category_id == category_id)
+    rows = q.order_by(models.AmazonOrderItem.item_total.desc(), models.AmazonOrderItem.id).limit(500).all()
+    return [
+        schemas.AmazonItemOut(
+            id=i.id, member_name=mname, order_date=i.order_date, charge_date=i.charge_date,
+            product_name=i.product_name, quantity=i.quantity, item_total=i.item_total,
+            category_id=i.item_category_id, category_name=cname, asin=i.asin,
+        )
+        for i, mname, cname in rows
+    ]
