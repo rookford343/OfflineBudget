@@ -15,6 +15,7 @@ from backend.routers._shared import owned_or_404
 from backend.services.amazon.match import _build_shipments, rematch
 from backend.services.amazon.summary import ITEM_DATE, build_summary, month_bounds
 from backend.services.amazon.parse import AmazonParseError, parse_export
+from backend.services.amazon.retention import amazon_cutoff
 from backend.services.amazon.types import apply_rule, assign_types, preview_rule, seed_default_rules, set_item_type
 
 router = APIRouter(prefix="/amazon", tags=["amazon"])
@@ -75,6 +76,10 @@ async def preview_amazon(
                                refund_date=p.refund_date)
         for p in parsed_refunds
     ]
+    keep_from = amazon_cutoff(date.today())
+    too_old = sum(1 for i in items if i.order_date < keep_from) + sum(1 for r in refunds if r.refund_date < keep_from)
+    items = [i for i in items if i.order_date >= keep_from]
+    refunds = [r for r in refunds if r.refund_date >= keep_from]
     existing = {
         (o, n)
         for o, n in db.query(models.AmazonOrderItem.order_id, models.AmazonOrderItem.line_no).filter(
@@ -97,6 +102,7 @@ async def preview_amazon(
             last_date=max(dates) if dates else None,
             total=sum((i.item_total for i in items), Decimal(0)),
             skipped=meta.rows_skipped,
+            too_old=too_old,
         ),
     )
 
@@ -123,6 +129,10 @@ def confirm_amazon(
         seed_default_rules(db, user.id)
 
     cutoff = body.since - timedelta(days=SINCE_OVERLAP_DAYS) if body.since else None
+    # Older than the retention window is never stored, whatever the client posts.
+    keep_from = amazon_cutoff(date.today())
+    body_items = [it for it in body.items if it.order_date >= keep_from]
+    body_refunds = [r for r in body.refunds if r.refund_date >= keep_from]
     existing = {
         (i.order_id, i.line_no): i
         for i in db.query(models.AmazonOrderItem).filter(
@@ -138,7 +148,7 @@ def confirm_amazon(
 
     imp = models.AmazonImport(
         user_id=user.id, member_id=member.id, file_kind=body.file_kind,
-        rows_read=len(body.items), rows_added=0, rows_updated=0, rows_skipped=0,
+        rows_read=len(body_items), rows_added=0, rows_updated=0, rows_skipped=0,
     )
     db.add(imp)
     db.flush()
@@ -146,7 +156,7 @@ def confirm_amazon(
     # A line still unshipped from an earlier import that this file's copy of
     # the same order no longer has was cancelled (the parser drops cancelled
     # lines): remove it so it stops counting as spend. Shipped lines are kept.
-    file_keys = {(it.order_id, it.line_no) for it in body.items}
+    file_keys = {(it.order_id, it.line_no) for it in body_items}
     file_orders = {order_id for order_id, _ in file_keys}
     for key, row in list(existing.items()):
         if row.ship_date is None and key[0] in file_orders and key not in file_keys:
@@ -156,7 +166,7 @@ def confirm_amazon(
     added: list[models.AmazonOrderItem] = []
     updated = skipped = 0
     seen: set[tuple[str, int]] = set()
-    for it in body.items:
+    for it in body_items:
         key = (it.order_id, it.line_no)
         if (cutoff and it.order_date < cutoff) or key in seen:
             skipped += 1
@@ -182,7 +192,7 @@ def confirm_amazon(
         else:
             skipped += 1
 
-    for r in body.refunds:
+    for r in body_refunds:
         if (r.order_id, r.line_no) in existing_refunds:
             skipped += 1
             continue

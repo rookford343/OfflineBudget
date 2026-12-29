@@ -85,6 +85,9 @@ Settings → Household → Amazon data, which removes its items and refunds.
 Keyword rules and remembered item types are not removed by deleting an
 import. Keyword rules can be removed on the Amazon tab; remembered item types
 stay until you delete the database.
+Amazon orders and refunds older than 3 years are skipped on import and are
+deleted automatically (checked at startup and daily); your item-type rules and
+remembered types are kept.
 
 **Pending card charges:** if you connect a bank, the charges your card issuer
 currently lists as pending (date, merchant, amount). Each sync replaces the

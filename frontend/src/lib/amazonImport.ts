@@ -13,6 +13,8 @@ export interface AmazonPreviewStats {
   total: string;
   /** Rows dropped as unreadable or from Whole Foods; shown when non-zero. */
   skipped?: number;
+  /** Items and refunds older than 3 years, dropped by the server. */
+  too_old?: number;
 }
 
 /** The server applies the 30-day overlap, so the last order date goes up as-is. */
@@ -23,15 +25,17 @@ export function defaultSince(lastOrderDate: string | null): string | null {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function previewSentence(stats: AmazonPreviewStats, hidden = false): string {
+  const tooOld = stats.too_old ? ` ${stats.too_old} older than 3 years skipped.` : "";
   if (stats.items === 0) {
-    return stats.refunds > 0 ? `No orders in this file, ${plural(stats.refunds, "refund", "refunds")}.` : "No orders found in this file.";
+    const none = stats.refunds > 0 ? `No orders in this file, ${plural(stats.refunds, "refund", "refunds")}.` : "No orders found in this file.";
+    return none + tooOld;
   }
   const base =
     `${plural(stats.orders, "order", "orders")}, ${plural(stats.items, "item", "items")}, ` +
     `${fmt(stats.total)} from ${stats.first_date} to ${stats.last_date} — ` +
     `${stats.new_items} new, ${stats.existing_items} already imported.`;
   const skipped = stats.skipped ? ` ${stats.skipped} skipped (Whole Foods or unreadable rows).` : "";
-  return maskMoneyText(hidden, base + skipped);
+  return maskMoneyText(hidden, base + skipped + tooOld);
 }
 
 /** Clear message for upload failures: 413 too large, 422 carries a safe `detail`. */

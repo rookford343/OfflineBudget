@@ -3189,6 +3189,7 @@ class AmazonPreviewStats(BaseModel):
     last_date: Optional[date] = None
     total: Decimal
     skipped: int = 0  # rows dropped as unreadable or from another storefront
+    too_old: int = 0  # items and refunds older than the retention window, dropped
 
 
 class AmazonPreviewOut(BaseModel):

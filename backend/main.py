@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.config import settings
 from backend.database import create_tables, upgrade_schema, upgrade_categories, migrate_cushions, SessionLocal
+from backend.services.amazon.retention import purge_old_amazon_data
 from backend.middleware import AuditMiddleware, BodySizeLimitMiddleware
 from backend.web import SecurityHeadersMiddleware, mount_frontend
 from backend.services.redact import redact_secrets
@@ -431,6 +432,16 @@ def _scheduler_sweep() -> None:
         db.close()
 
 
+def _run_amazon_purge() -> None:
+    """Drop Amazon items/refunds past the retention window. Never raises: a
+    failed purge must not stop startup or kill the scheduler."""
+    try:
+        with SessionLocal() as db:
+            purge_old_amazon_data(db, date.today())
+    except Exception:  # noqa: BLE001 -- retention is housekeeping, not critical
+        logger.exception("Amazon retention purge failed")
+
+
 _SWEEP_MINUTES = 20
 
 _scheduler = BackgroundScheduler()
@@ -444,6 +455,10 @@ _scheduler.add_job(
 )
 _scheduler.add_job(
     _run_plaid_sync, "cron", hour=",".join(str(h) for h in _PLAID_EXTRA_HOURS),
+    misfire_grace_time=_MISFIRE_GRACE_SECONDS,
+)
+_scheduler.add_job(
+    _run_amazon_purge, "cron", hour=3, minute=30,
     misfire_grace_time=_MISFIRE_GRACE_SECONDS,
 )
 _scheduler.add_job(_scheduler_sweep, "interval", minutes=_SWEEP_MINUTES)
@@ -461,6 +476,10 @@ async def _lifespan(app: FastAPI):
         with SessionLocal() as _db:
             for line in migrate_cushions(_db, apply=True):
                 logger.info("cushion migration: %s", line)
+    try:
+        _run_amazon_purge()
+    except Exception:  # noqa: BLE001 -- never block startup on housekeeping
+        logger.exception("Amazon retention purge failed at startup")
     scheduler_on = settings.SCHEDULER_ENABLED
     if scheduler_on:
         _scheduler.start()

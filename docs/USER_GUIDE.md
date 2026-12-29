@@ -36,6 +36,8 @@ The Amazon tab under Spending shows what you bought behind each Amazon card char
 4. Come back to Import → Amazon, pick whose account it is, and upload the ZIP. The app reads only `Order History.csv` and `Refund Details.csv`; photos and other files in the ZIP are ignored. Review the preview, then confirm.
 5. Repeat for each person. Re-import every month or two; orders already imported are skipped, and an item that hadn't shipped yet is updated (or removed, if Amazon's newer file no longer lists it because it was cancelled).
 
+Only the last 3 years of Amazon data are kept: older orders and refunds are skipped on import (the preview says how many) and any already stored are deleted automatically each day. Your item-type rules and remembered types are not affected.
+
 On the Amazon tab you can filter by month, person and item type, and change an item's type. A change is always remembered for that product (its ASIN): its other purchases, and future imports of it, get the same type. Each Amazon charge on your card is matched to the shipment that explains it; unmatched shipments are shown as such.
 
 To change which person an import belongs to, re-run the matching, or delete an import, go to Settings → Household → **Amazon data**. Deleting asks for an inline confirmation and removes that import's items.

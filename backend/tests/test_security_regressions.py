@@ -980,6 +980,7 @@ def test_scheduler__default_settings__does_not_start(monkeypatch):
     monkeypatch.setattr(main, "upgrade_schema", lambda: None)
     monkeypatch.setattr(main, "upgrade_categories", lambda: None)
     monkeypatch.setattr(main.os, "makedirs", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_run_amazon_purge", lambda: None)  # never touch the real database
     with TestClient(main.app):
         assert main._scheduler.running is False
     assert main._scheduler.running is False
@@ -994,6 +995,7 @@ def test_scheduler__enabled__starts_and_stops_with_the_app(monkeypatch):
     monkeypatch.setattr(main, "upgrade_schema", lambda: None)
     monkeypatch.setattr(main, "upgrade_categories", lambda: None)
     monkeypatch.setattr(main.os, "makedirs", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_run_amazon_purge", lambda: None)  # never touch the real database
     # Stub the scheduler so no real job can ever fire.
     fake = type("FakeScheduler", (), {
         "start": lambda self: started.append(1),

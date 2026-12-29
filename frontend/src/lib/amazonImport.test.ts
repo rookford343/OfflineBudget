@@ -33,6 +33,11 @@ describe("previewSentence", () => {
     expect(previewSentence({ ...stats, orders: 0, items: 0, refunds: 3, new_items: 0, existing_items: 0, first_date: null, last_date: null, total: "0" }))
       .toBe("No orders in this file, 3 refunds.");
   });
+  test("mentions rows older than 3 years when the server reports them", () => {
+    expect(previewSentence({ ...stats, too_old: 4 })).toContain("4 older than 3 years skipped");
+    expect(previewSentence({ ...stats, too_old: 0 })).not.toContain("older than 3 years");
+  });
+
   test("mentions skipped rows when the server reports them", () => {
     expect(previewSentence({ ...stats, skipped: 3 })).toContain("3 skipped (Whole Foods or unreadable rows)");
   });
