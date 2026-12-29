@@ -106,10 +106,6 @@ class AuditMiddleware(BaseHTTPMiddleware):
         return response
 
 
-class _BodyTooLarge(Exception):
-    pass
-
-
 # Upload routes whose bodies are bounded before any parsing or spooling.
 # preview: 50 MB file + 1 MB multipart slack; confirm: JSON round-trip of the parsed rows.
 BODY_LIMITS: dict[tuple[str, str], int] = {
@@ -147,27 +143,38 @@ class BodySizeLimitMiddleware:
 
         received = 0
         started = False
+        overflowed = False
 
         async def counting_receive():
-            nonlocal received
+            # Never raise from here: BaseHTTPMiddleware layers inside this one
+            # wrap exceptions in an ExceptionGroup. Report a disconnect to the
+            # inner app instead and send the 413 ourselves.
+            nonlocal received, overflowed
+            if overflowed:
+                return {"type": "http.disconnect"}
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > limit:
-                    raise _BodyTooLarge
+                    overflowed = True
+                    return {"type": "http.disconnect"}
             return message
 
         async def tracking_send(message):
             nonlocal started
+            if overflowed:
+                return  # whatever the inner app says about a cut-off body is dropped
             if message["type"] == "http.response.start":
                 started = True
             await send(message)
 
         try:
             await self.app(scope, counting_receive, tracking_send)
-        except _BodyTooLarge:
-            if not started:
-                await self._reject(scope, receive, send)
+        except Exception:
+            if not overflowed:
+                raise
+        if overflowed and not started:
+            await self._reject(scope, receive, send)
 
     @staticmethod
     async def _reject(scope, receive, send):

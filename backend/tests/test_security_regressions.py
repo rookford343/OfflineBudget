@@ -1878,3 +1878,68 @@ def test_amazon_confirm_rejects_unbounded_fields(db_session, test_user):
     assert post(order_id="1" * 33).status_code == 422
     assert post(asin="B" * 17).status_code == 422
     assert post().status_code == 200
+
+
+def _real_stack_client(db_session, monkeypatch, limit=100):
+    """The real backend.main app (BaseHTTPMiddleware layers included) with the
+    Amazon body caps shrunk and the audit log pointed at the test DB."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from backend import middleware
+    from backend.main import app
+
+    monkeypatch.setitem(middleware.BODY_LIMITS, ("POST", "/api/amazon/preview"), limit)
+    monkeypatch.setattr(middleware, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_amazon_body_cap_chunked_through_real_middleware_stack(db_session, monkeypatch):
+    c = _real_stack_client(db_session, monkeypatch)
+
+    def chunks():
+        for _ in range(5):
+            yield b"x" * 40
+
+    r = c.post("/api/amazon/preview", content=chunks(), headers={"Content-Type": "text/csv"}, timeout=10)
+    assert r.status_code == 413  # not a 500 from an ExceptionGroup
+    assert "Traceback" not in r.text
+
+
+def test_amazon_body_cap_content_length_through_real_middleware_stack(db_session, monkeypatch):
+    c = _real_stack_client(db_session, monkeypatch)
+    r = c.post("/api/amazon/preview", content=b"x" * 101, headers={"Content-Type": "text/csv"}, timeout=10)
+    assert r.status_code == 413
+
+
+def test_amazon_body_cap_chunked_reaches_handler_through_real_stack(db_session, test_user, monkeypatch):
+    """Authenticated, valid multipart framing, chunked: the handler's body
+    parsing hits the cap inside the BaseHTTPMiddleware layers. Must be 413."""
+    from backend.dependencies import get_current_user, get_db
+    from backend.main import app
+
+    import signal
+
+    def _hung(*_):
+        raise TimeoutError("request hung instead of returning 413")
+
+    signal.signal(signal.SIGALRM, _hung)
+    signal.alarm(15)  # TestClient has no usable timeout; fail instead of hanging
+    c = _real_stack_client(db_session, monkeypatch)
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    app.dependency_overrides[get_db] = lambda: db_session
+    try:
+        def chunks():
+            yield b'--B\r\nContent-Disposition: form-data; name="member_id"\r\n\r\n1\r\n'
+            yield b'--B\r\nContent-Disposition: form-data; name="file"; filename="o.csv"\r\n\r\n'
+            for _ in range(5):
+                yield b"x" * 40
+            yield b"\r\n--B--\r\n"
+
+        r = c.post("/api/amazon/preview", content=chunks(),
+                   headers={"Content-Type": "multipart/form-data; boundary=B"}, timeout=10)
+    finally:
+        signal.alarm(0)
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+    assert r.status_code == 413
