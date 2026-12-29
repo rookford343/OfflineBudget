@@ -5,19 +5,20 @@ matched by basename only; their names are never used as paths. Addresses, gift
 fields, tracking numbers and serial numbers are never read into the result.
 """
 import csv
+import functools
 import io
 import re
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from decimal import Decimal, InvalidOperation
 
 MAX_ZIP_MEMBERS = 5000  # real exports hold ~200 delivery photos; only two CSVs are ever opened
 MAX_MEMBER_BYTES = 100 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 100
 MAX_CSV_ROWS = 200_000
-LOCAL_TZ = ZoneInfo("America/Indiana/Indianapolis")
+LOCAL_TZ_NAME = "America/Indiana/Indianapolis"
 
 # Column aliases, normalized (lowercase, spaces collapsed). First match wins, so
 # adding an alias for a new export layout is a one-line change here.
@@ -82,18 +83,34 @@ class ParseMeta:
     rows_skipped: int
 
 
+@functools.cache
+def _local_tz() -> ZoneInfo:
+    """Looked up lazily so a machine without tz data cannot break app startup."""
+    try:
+        return ZoneInfo(LOCAL_TZ_NAME)
+    except ZoneInfoNotFoundError:
+        raise AmazonParseError(
+            "Time zone data is unavailable on this machine, so Amazon dates can't be read."
+        ) from None
+
+
 class _Counter:
     """Shared across all CSVs of one upload: row cap and per-order line numbers."""
 
     def __init__(self) -> None:
         self.rows_read = 0
+        self.raw_rows = 0
         self.rows_skipped = 0
         self.lines: dict[str, int] = {}
 
+    def tick(self) -> None:
+        """Count every raw CSV line (blank ones too) toward the row cap."""
+        self.raw_rows += 1
+        if self.raw_rows > MAX_CSV_ROWS:
+            raise AmazonParseError(f"This file has more than {MAX_CSV_ROWS:,} rows, which is over the limit.")
+
     def read_row(self) -> None:
         self.rows_read += 1
-        if self.rows_read > MAX_CSV_ROWS:
-            raise AmazonParseError(f"This file has more than {MAX_CSV_ROWS:,} rows, which is over the limit.")
 
 
 def _norm(header: str) -> str:
@@ -131,7 +148,7 @@ def _parse_date(text: str) -> date | None:
             stamp = None
         if stamp is not None:
             if stamp.tzinfo is not None:
-                stamp = stamp.astimezone(LOCAL_TZ)
+                stamp = stamp.astimezone(_local_tz())
             return stamp.date()
     try:
         return date.fromisoformat(text[:10])
@@ -185,9 +202,10 @@ def _read_table(content: bytes) -> tuple[dict[str, int], csv.reader]:
     return index, reader
 
 
-def _rows(reader: csv.reader):
+def _rows(reader: csv.reader, counter: _Counter):
     try:
         for row in reader:
+            counter.tick()
             if any(cell.strip() for cell in row):
                 yield row
     except csv.Error:
@@ -222,7 +240,7 @@ def _parse_orders(index, reader, counter: _Counter, items: list[ParsedItem]) -> 
     c_dept = _find(index, DEPARTMENT)
     c_site = _find(index, WEBSITE)
 
-    for row in _rows(reader):
+    for row in _rows(reader, counter):
         counter.read_row()
         order_id = _cell(row, c_order)
         if not order_id:
@@ -281,7 +299,7 @@ def _parse_refunds(index, reader, counter: _Counter, refunds: list[ParsedRefund]
     c_status = _find(index, REFUND_STATUS)
     c_site = _find(index, WEBSITE)
 
-    for row in _rows(reader):
+    for row in _rows(reader, counter):
         counter.read_row()
         if c_status is not None and not _refund_completed(_cell(row, c_status)):
             continue

@@ -1682,3 +1682,30 @@ def test_amazon_row_cap(monkeypatch):
         amazon_parse.parse_export((_AMAZON_ROW_HEADER + rows * 4).encode(), "x.csv")
     items, _, _ = amazon_parse.parse_export((_AMAZON_ROW_HEADER + rows * 3).encode(), "x.csv")
     assert len(items) == 3
+
+
+def test_amazon_blank_rows_count_toward_row_cap(monkeypatch):
+    from backend.services.amazon import parse as amazon_parse
+
+    monkeypatch.setattr(amazon_parse, "MAX_CSV_ROWS", 5)
+    content = (_AMAZON_ROW_HEADER + "\n" * 6).encode()
+    with pytest.raises(amazon_parse.AmazonParseError, match="rows"):
+        amazon_parse.parse_export(content, "x.csv")
+
+
+def test_amazon_missing_tz_database_is_a_parse_error_not_an_import_error(monkeypatch):
+    from zoneinfo import ZoneInfoNotFoundError
+
+    from backend.services.amazon import parse as amazon_parse
+
+    def no_tz(_key):
+        raise ZoneInfoNotFoundError("no tz data")
+
+    amazon_parse._local_tz.cache_clear()
+    monkeypatch.setattr(amazon_parse, "ZoneInfo", no_tz)
+    content = (_AMAZON_ROW_HEADER + "1-1-1,2026-12-01T10:00:00Z,T,1,1.00\n").encode()
+    try:
+        with pytest.raises(amazon_parse.AmazonParseError, match="Time zone data is unavailable"):
+            amazon_parse.parse_export(content, "x.csv")
+    finally:
+        amazon_parse._local_tz.cache_clear()
