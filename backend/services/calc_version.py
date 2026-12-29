@@ -5,7 +5,7 @@ means (not refactors that keep every figure identical), and add a matching
 `- vN:` line to the "Calculation changelog" in docs/architecture.md.
 """
 
-CALC_VERSION: int = 24
+CALC_VERSION: int = 25
 
 # Copied from the "Calculation changelog" in docs/architecture.md (a test keeps
 # them equal); change history quotes it when a figure moved because the rules did.
@@ -34,4 +34,5 @@ CALC_CHANGELOG: dict[int, str] = {
     22: "Safety Margin's floor now hides only a locked card payment, not the whole day: from a locked payoff through to the next income day each day counts as its balance with the locked payoff amounts added back, so a second card's estimate due the same day, and ordinary bills in that stretch, count again (a card already locked no longer hides another card's payment on its due date until that statement closes); the risk banner and weekly digest read the same floor, and the displayed lows are unchanged",
     23: "Checking-level rule top-ups and sweeps are suggestions only; no number counts them until accepted as a planned transfer.",
     24: "a pending card-payment debit that pays the previous statement (the card already shows a matching payment credit dated on or before the current statement close) no longer reduces the current statement's locked payment or the next estimate; it still comes off checking today.",
+    25: "a statement entered by hand after its close is no longer erased by a sync that still reports the previous statement: balance_due, its entry time and the due date stay until the provider reports the newer statement.",
 }

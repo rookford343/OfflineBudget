@@ -40,6 +40,7 @@ from backend.services.import_service import (
 from backend.services.plaid_client import (
     READY_UPDATE_STATUSES, PlaidAccount, PlaidError, PlaidNotReady, PlaidRateLimited, PlaidTransaction,
 )
+from backend.services.forecast_engine import _most_recent_occurrence_on_or_before
 from backend.services.statement_reconcile import _FULL_COVERAGE_SLOP
 
 logger = logging.getLogger(__name__)
@@ -316,13 +317,33 @@ def _recompute_balance_due(
         card.balance_due_updated_at = datetime.utcnow()
 
 
+def _hand_entry_is_newer_than_statement(card: models.CreditCard, issue_date: date, today: date) -> bool:
+    """True when Plaid is lagging and the user already entered the newer
+    statement: a statement has closed after the issue date Plaid reports, and
+    balance_due (still owing) was entered on/after that close. Plaid's older
+    statement must not overwrite that entry (its total minus the autopay that
+    paid it reads 0)."""
+    close = _most_recent_occurrence_on_or_before(card.statement_day, today)
+    if close <= issue_date:
+        return False
+    if Decimal(str(card.balance_due or 0)) <= 0 or card.balance_due_updated_at is None:
+        return False
+    return card.balance_due_updated_at.date() >= close
+
+
 def _apply_statements(db: Session, by_account: dict, statements) -> None:
+    today = date.today()
     for st in statements:
         link = by_account.get(st.account_id)
         if link is None or not link.local_credit_card_id or st.last_statement_issue_date is None:
             continue
         card = db.get(models.CreditCard, link.local_credit_card_id)
         if card is None:
+            continue
+        if _hand_entry_is_newer_than_statement(card, st.last_statement_issue_date, today):
+            # Plaid still reports the previous statement; leave the user's
+            # entry (balance_due, its stamp, next_payment_date) alone until
+            # Plaid reports the newer one.
             continue
         stored = card.last_statement_issue_date
         if stored is not None and st.last_statement_issue_date <= stored:
