@@ -92,3 +92,60 @@ def test_breakdown_needs_exactly_one_selector(db_session):
     r = c.get("/budget/category-breakdown",
               params={"category_id": ids[0], "category_ids": [ids[1]], "year": 2026, "month": 8})
     assert r.status_code == 400
+
+
+def _budget(db, user, cat_ids):
+    for cid in cat_ids:
+        db.add(models.BudgetAllocation(user_id=user.id, category_id=cid, year=2025, month=0,
+                                       budgeted_amount=Decimal("5.00")))
+    db.commit()
+
+
+def test_budgeted_small_category_survives_collapse(db_session):
+    user, ids = _setup(db_session, 14)
+    _budget(db_session, user, [ids[13]])  # smallest of 14
+    row = _monthly(_client(db_session, user))
+    named = [c["category_id"] for c in row["categories"] if c["category_id"] != _OTHER_CATEGORY_ID]
+    assert ids[13] in named
+    assert len(named) == 12  # budgeted one takes a slot; largest 11 unbudgeted fill the rest
+    assert ids[11] not in named
+    assert sorted(row["collapsed_category_ids"]) == sorted([ids[11], ids[12]])
+    # ordering still by span total
+    assert named == ids[:11] + [ids[13]]
+
+
+def test_unbudgeted_small_still_collapses(db_session):
+    user, ids = _setup(db_session, 14)
+    _budget(db_session, user, [ids[0]])
+    row = _monthly(_client(db_session, user))
+    assert row["categories"][-1]["category_id"] == _OTHER_CATEGORY_ID
+    assert sorted(row["collapsed_category_ids"]) == sorted(ids[12:])
+
+
+def test_more_than_twelve_budgeted_all_named_no_tail(db_session):
+    user, ids = _setup(db_session, 15)
+    _budget(db_session, user, ids[:14])
+    row = _monthly(_client(db_session, user))
+    named = [c["category_id"] for c in row["categories"]]
+    assert set(ids[:14]) <= set(named)
+    # the one unbudgeted category is beyond the cap and collapses alone
+    assert row["collapsed_category_ids"] == [ids[14]]
+
+
+def test_more_than_twelve_budgeted_all_named_when_all_budgeted(db_session):
+    user, ids = _setup(db_session, 14)
+    _budget(db_session, user, ids)
+    row = _monthly(_client(db_session, user))
+    assert [c["category_id"] for c in row["categories"]] == ids
+    assert row["collapsed_category_ids"] == []
+
+
+def test_sankey_keeps_budgeted_small_category(db_session):
+    user, ids = _setup(db_session, 14)
+    _budget(db_session, user, [ids[13]])
+    r = _client(db_session, user).get("/spending/sankey/2026/8")
+    assert r.status_code == 200
+    names = {n["name"] for n in r.json()["nodes"]}
+    assert "Cat 13" in names
+    assert "Cat 11" not in names and "Cat 12" not in names
+    assert "Everything else" in names

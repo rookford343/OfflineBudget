@@ -23,6 +23,26 @@ _OTHER_CATEGORY_ID = -1
 # Never "Other": users have a real top-level category with that name.
 _OTHER_CATEGORY_NAME = "Everything else"
 
+
+def _budgeted_category_ids(db: Session, user_id: int) -> set[int]:
+    """Categories the user has budgeted (any year/month); never collapsed."""
+    return {
+        cid for (cid,) in db.query(models.BudgetAllocation.category_id)
+        .filter(models.BudgetAllocation.user_id == user_id).distinct()
+    }
+
+
+def _named_keys(ranked: list, budgeted: set) -> set:
+    """Budgeted categories are always named (even past the cap); the largest
+    unbudgeted ones fill the remaining slots up to _MAX_STACK_CATEGORIES.
+    `ranked` is (key, total) sorted by total descending."""
+    named = {k for k, _ in ranked if k in budgeted}
+    for k, _ in ranked:
+        if len(named) >= _MAX_STACK_CATEGORIES:
+            break
+        named.add(k)
+    return named
+
 router = APIRouter(prefix="/spending", tags=["spending"])
 
 
@@ -151,7 +171,7 @@ def spending_monthly_by_category(
         for cid, amt in month_data.items():
             span_totals[cid] = span_totals.get(cid, Decimal("0")) + amt
     ranked = sorted(span_totals.items(), key=lambda kv: kv[1], reverse=True)
-    named_ids = {cid for cid, _ in ranked[:_MAX_STACK_CATEGORIES]}
+    named_ids = _named_keys(ranked, _budgeted_category_ids(db, user.id))
 
     output = []
     for month in sorted(results.keys()):
@@ -503,9 +523,15 @@ def spending_sankey(
         (kv for kv in expense_totals.items() if kv[0] != "Uncategorized"),
         key=lambda kv: kv[1], reverse=True,
     )
-    named_expense_names = {name for name, _ in ranked_expenses[:_MAX_STACK_CATEGORIES]}
+    budgeted_names = {
+        c.name for c in db.query(models.Category).filter(
+            models.Category.user_id == user.id,
+            models.Category.id.in_(_budgeted_category_ids(db, user.id)),
+        )
+    }
+    named_expense_names = _named_keys(ranked_expenses, budgeted_names)
     other_total = sum(
-        (amt for name, amt in ranked_expenses[_MAX_STACK_CATEGORIES:]),
+        (amt for name, amt in ranked_expenses if name not in named_expense_names),
         Decimal("0"),
     )
     grouped_expense_totals: dict[str, Decimal] = {
