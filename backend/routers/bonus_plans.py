@@ -169,6 +169,7 @@ def preview_allocation(body: schemas.BonusAllocationIn, db: Session = Depends(ge
         keep = schemas.BonusPreviewKeep(
             account_id=preview.keep.account_id, amount=preview.keep.amount,
             need=preview.keep.need, reason=preview.keep.reason, leftover=preview.keep.leftover,
+            still_needed=preview.keep.still_needed,
             low_amount=preview.keep.low_amount, low_date=preview.keep.low_date,
         )
     return schemas.BonusPreviewOut(

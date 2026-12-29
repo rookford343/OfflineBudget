@@ -457,6 +457,7 @@ def test_preview_partial_when_the_bonus_cannot_cover_the_need(db_session):
     assert p.keep.reason == "partial"
     assert p.keep.need == Decimal("9600.00")
     assert p.keep.amount == Decimal("9000.00"), "everything after the fixed step"
+    assert p.keep.still_needed == Decimal("600.00"), "need 9,600 less the 9,000 kept"
 
 
 def test_preview_shortfall_rule_keeps_nothing(db_session):
@@ -469,6 +470,7 @@ def test_preview_shortfall_rule_keeps_nothing(db_session):
     p = next_payout_preview(db_session, user, today=date(2027, 1, 10))
     assert p.keep.reason == "shortfall_rule"
     assert p.keep.amount == Decimal("0")
+    assert p.keep.still_needed == Decimal("0")
 
 
 def test_preview_amount_counts_the_leftover_the_rounding_gained(db_session):
@@ -496,6 +498,7 @@ def test_preview_endpoint_returns_need_reason_and_leftover(db_session):
     assert data["keep"]["reason"] == "covered"
     assert Decimal(data["keep"]["need"]) == Decimal("3600.00")
     assert Decimal(data["keep"]["leftover"]) == Decimal("0.00")
+    assert Decimal(data["keep"]["still_needed"]) == Decimal("0.00"), "covered: nothing is still missing"
 
 
 # Minor: pin behavior the first wave left unguarded

@@ -114,6 +114,8 @@ export type PayoutPreview = {
     reason: "not_needed" | "covered" | "partial" | "shortfall_rule";
     /** What stays in checking anyway (the rest after the kept amount). */
     leftover: string;
+    /** What the low still lacks after the kept amount (server: max(need - amount, 0)). */
+    still_needed: string;
     low_amount: string | null;
     low_date: string | null;
   } | null;
@@ -142,11 +144,11 @@ export function describePayoutPreview(
     if (k.reason === "covered") {
       parts.push(`${fmt(Number(k.amount))} stays in checking to cover the low of ${lowText}`);
     } else if (k.reason === "partial") {
-      const cause = "(the bonus is too small, or the steps before the keep step take";
+      const cause = "(the bonus is too small, or the steps before the keep step take the rest)";
       parts.push(
         Number(k.amount) > 0
-          ? `${fmt(Number(k.amount))} stays in checking toward the low of ${lowText}, which needs ${fmt(Number(k.need))} more ${cause} the rest)`
-          : `nothing can be kept toward the low of ${lowText}, which needs ${fmt(Number(k.need))} ${cause} it all)`,
+          ? `${fmt(Number(k.amount))} stays in checking toward the low of ${lowText}, which needs ${fmt(Number(k.need))} in all; ${fmt(Number(k.still_needed))} isn't covered ${cause}`
+          : `nothing can be kept toward the low of ${lowText}, which needs ${fmt(Number(k.need))} in all; ${fmt(Number(k.still_needed))} isn't covered ${cause}`,
       );
     } else {
       parts.push(`nothing extra is kept, since the low of ${lowText} stays above your cushion`);

@@ -186,6 +186,11 @@ class KeepInfo:
     low_amount: Decimal | None
     low_date: date | None
 
+    @property
+    def still_needed(self) -> Decimal:
+        """What the low still lacks after the kept amount (never below zero)."""
+        return max(self.need - self.amount, Decimal("0"))
+
 
 @dataclass(frozen=True)
 class PayoutPreview:

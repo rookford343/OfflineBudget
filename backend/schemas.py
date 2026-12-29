@@ -3066,6 +3066,7 @@ class BonusPreviewKeep(BaseModel):
     need: Decimal  # what the low asked for, before the bonus capped it
     reason: Literal["not_needed", "covered", "partial", "shortfall_rule"]
     leftover: Decimal  # what stays in checking anyway (stays minus amount)
+    still_needed: Decimal  # what the low still lacks after the kept amount: max(need - amount, 0)
     low_amount: Optional[Decimal] = None  # the forecast low it covers
     low_date: Optional[date_type] = None
 
