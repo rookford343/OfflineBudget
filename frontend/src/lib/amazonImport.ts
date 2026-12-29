@@ -10,7 +10,7 @@ export interface AmazonPreviewStats {
   first_date: string | null;
   last_date: string | null;
   total: string;
-  /** Not sent by the server today; shown when present. */
+  /** Rows dropped as unreadable or from Whole Foods; shown when non-zero. */
   skipped?: number;
 }
 

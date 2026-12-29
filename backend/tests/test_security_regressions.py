@@ -1923,12 +1923,13 @@ def test_amazon_body_cap_chunked_reaches_handler_through_real_stack(db_session, 
     def _hung(*_):
         raise TimeoutError("request hung instead of returning 413")
 
-    signal.signal(signal.SIGALRM, _hung)
-    signal.alarm(15)  # TestClient has no usable timeout; fail instead of hanging
+    previous_handler = signal.signal(signal.SIGALRM, _hung)
     c = _real_stack_client(db_session, monkeypatch)
     app.dependency_overrides[get_current_user] = lambda: test_user
     app.dependency_overrides[get_db] = lambda: db_session
     try:
+        signal.alarm(15)  # TestClient has no usable timeout; fail instead of hanging
+
         def chunks():
             yield b'--B\r\nContent-Disposition: form-data; name="member_id"\r\n\r\n1\r\n'
             yield b'--B\r\nContent-Disposition: form-data; name="file"; filename="o.csv"\r\n\r\n'
@@ -1940,6 +1941,7 @@ def test_amazon_body_cap_chunked_reaches_handler_through_real_stack(db_session, 
                    headers={"Content-Type": "multipart/form-data; boundary=B"}, timeout=10)
     finally:
         signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous_handler)
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_db, None)
     assert r.status_code == 413

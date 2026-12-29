@@ -17,6 +17,8 @@ from backend import models
 AMAZON_RETAIL_PATTERNS = ("AMAZON", "AMZN MKTP", "AMZN.COM", "AMAZON.COM")
 AMAZON_EXCLUDE_PATTERNS = (
     "WHOLE FOODS", "WHOLEFDS", "PRIME VIDEO", "AMAZON PRIME", "KINDLE", "AUDIBLE", "AMZN DIGITAL",
+    # Amazon Store Card bill payments (Synchrony issues the card), not orders.
+    "PAYMENT", "PAYMNT", "PYMT", "SYNCB",
 )
 
 TOLERANCE = Decimal("0.01")

@@ -32,10 +32,13 @@ def _month_key(d: date) -> str:
     return d.strftime("%Y-%m")
 
 
-def _range_months(start: date, end: date) -> list[str]:
+def _full_months(start: date, end: date, today: date) -> list[str]:
+    """Months wholly inside [start, end] that aren't after today's month."""
     out, y, m = [], start.year, start.month
-    while (y, m) <= (end.year, end.month):
-        out.append(f"{y:04d}-{m:02d}")
+    while (y, m) <= (end.year, end.month) and (y, m) <= (today.year, today.month):
+        first, last = month_bounds(f"{y:04d}-{m:02d}")
+        if start <= first and last <= end:
+            out.append(f"{y:04d}-{m:02d}")
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return out
 
@@ -70,7 +73,10 @@ def _coverage(db: Session, user_id: int, start: date, end: date) -> schemas.Amaz
         amazon_charges_total=total, explained_total=explained, percent=percent, unmatched=unmatched)
 
 
-def build_summary(db: Session, user_id: int, start: date, end: date) -> schemas.AmazonSummaryOut:
+def build_summary(
+    db: Session, user_id: int, start: date, end: date, today: date | None = None,
+) -> schemas.AmazonSummaryOut:
+    today = today or date.today()
     members = {m.id: m.name for m in db.query(models.HouseholdMember).filter(models.HouseholdMember.user_id == user_id)}
     cats = {c.id: c for c in db.query(models.Category).filter(models.Category.user_id == user_id)}
 
@@ -141,12 +147,13 @@ def build_summary(db: Session, user_id: int, start: date, end: date) -> schemas.
             by_type=[type_row(cid, t) for cid, t in sorted(tt.items(), key=lambda kv: -kv[1])],
         ))
 
-    # Per-person average over every full month in the range (a month with
-    # nothing counts as $0), reusing the Spending page's averaging helper.
-    range_months = _range_months(start, end)
+    # Per-person average over the full months in the range up to today (a
+    # month with nothing counts as $0; the running month is left out by the
+    # Spending page's averaging helper, reused here).
     averages = monthly_averages(
-        {m: {mid: by_member.get(m, {}).get(mid, ZERO) for mid in members} for m in range_months},
-        date.today().strftime("%Y-%m"),
+        {m: {mid: by_member.get(m, {}).get(mid, ZERO) for mid in members}
+         for m in _full_months(start, end, today)},
+        _month_key(today),
     )
     last_import = {
         mid: at for mid, at in db.query(models.AmazonImport.member_id, func.max(models.AmazonImport.imported_at))

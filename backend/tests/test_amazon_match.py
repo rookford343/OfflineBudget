@@ -202,3 +202,12 @@ def test_refund_matches_card_credit(db_session, test_user, member, imp):
     stats = rematch(db_session, test_user.id)
     assert stats.matched_refunds == 1
     assert refund.matched_card_txn_id == credit.id
+
+
+def test_amazon_store_card_payments_are_not_retail_charges():
+    """Paying the Amazon Store Card shows up with Amazon in the text but is a
+    bill payment, not an order, so it never counts as an Amazon charge."""
+    for text in ("AMAZON STORE CARD PAYMNT", "SYNCB/AMAZON PYMT", "Amazon Store Card Payment - Thank You",
+                 "SYNCB AMAZON"):
+        assert not is_amazon_retail(text), text
+    assert is_amazon_retail("AMAZON.COM*AB12C AMZN.COM/BILL WA")

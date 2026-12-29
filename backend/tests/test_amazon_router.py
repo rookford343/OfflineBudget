@@ -96,7 +96,7 @@ def test_department_stored_and_types_assigned(client, member, db_session, test_u
     assert items[2].item_category_id == home.id  # seeded "paper towel" rule
 
 
-def test_reimport_is_idempotent_and_updates_unshipped(client, member, db_session):
+def test_reimport_is_idempotent_and_updates_unshipped(client, member, db_session, test_user, test_card):
     _confirm(client, member, _preview(client, member, *ROWS))
     again = _preview(client, member, *ROWS)
     assert again["stats"]["existing_items"] == 3
@@ -106,11 +106,17 @@ def test_reimport_is_idempotent_and_updates_unshipped(client, member, db_session
         "111-0000000-0000001,2026-12-01,2026-12-02,Widget,1,10.00,B000TEST01,Kitchen",
         "111-0000000-0000001,2026-12-01,2026-12-08,Gadget,2,6.00,B000TEST02,Toys",
     )
+    charge = models.CreditCardTransaction(user_id=test_user.id, card_id=test_card.id, date=date(2026, 12, 9),
+                                          amount=Decimal("6.00"), merchant="AMZN Mktp US")
+    db_session.add(charge)
+    db_session.commit()
     out = _confirm(client, member, _preview(client, member, *shipped)).json()
     assert (out["rows_added"], out["rows_updated"], out["rows_skipped"]) == (0, 1, 1)
     row = db_session.query(models.AmazonOrderItem).filter_by(line_no=1, order_id="111-0000000-0000001").one()
     assert row.ship_date == date(2026, 12, 8)
     assert row.item_total == Decimal("6.00")
+    # The newly shipped line is matched to its charge on that same confirm.
+    assert (row.matched_card_txn_id, row.charge_date) == (charge.id, date(2026, 12, 9))
     assert db_session.query(models.AmazonOrderItem).count() == 3
 
 
@@ -267,3 +273,27 @@ def test_unshipped_item_missing_from_a_later_file_is_removed(client, member, db_
     db_session.commit()
     _confirm(client, member, _preview(client, member, *only_gone))
     assert "Widget" in {i.product_name for i in db_session.query(models.AmazonOrderItem)}
+
+
+def test_preview_reports_skipped_rows(client, member):
+    pv = _preview(client, member, ROWS[0], "111-0000000-0000009,not a date,,Broken,1,1.00,B000TEST09,")
+    assert pv["stats"]["items"] == 1 and pv["stats"]["skipped"] == 1
+
+
+def test_confirm_key_clash_from_a_double_submit_is_409(client, member, db_session, monkeypatch):
+    """Two confirms of the same file racing: the second's insert hits the
+    dedupe key. It answers 409 with a clear message and saves nothing."""
+    pv = _preview(client, member, *ROWS)
+
+    def other_request_committed_first(db, user_id, added):
+        db.execute(text(
+            "INSERT INTO amazon_order_items (user_id, member_id, import_id, order_id, line_no, order_date,"
+            " product_name, quantity, item_total) SELECT user_id, member_id, import_id, order_id, line_no,"
+            " order_date, product_name, quantity, item_total FROM amazon_order_items LIMIT 1"))
+
+    monkeypatch.setattr(amazon_router, "assign_types", other_request_committed_first)
+    r = _confirm(client, member, pv)
+    assert r.status_code == 409
+    assert "already" in r.json()["detail"]
+    assert db_session.query(models.AmazonOrderItem).count() == 0
+    assert db_session.query(models.AmazonImport).count() == 0

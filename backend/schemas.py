@@ -3188,6 +3188,7 @@ class AmazonPreviewStats(BaseModel):
     first_date: Optional[date] = None
     last_date: Optional[date] = None
     total: Decimal
+    skipped: int = 0  # rows dropped as unreadable or from another storefront
 
 
 class AmazonPreviewOut(BaseModel):

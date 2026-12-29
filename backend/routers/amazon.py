@@ -20,6 +20,7 @@ router = APIRouter(prefix="/amazon", tags=["amazon"])
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 SINCE_OVERLAP_DAYS = 30
+MAX_SUMMARY_YEARS = 10
 
 
 async def _read_bounded(file: UploadFile) -> bytes:
@@ -30,6 +31,16 @@ async def _read_bounded(file: UploadFile) -> bytes:
         if len(buf) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="File is too large (50 MB max)")
     return bytes(buf)
+
+
+def _years_after(d: date, years: int) -> date:
+    """The same day `years` later (Feb 29 -> Feb 28), capped at date.max."""
+    if d.year + years > date.max.year:
+        return date.max
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:  # Feb 29 into a non-leap year
+        return d.replace(year=d.year + years, day=28)
 
 
 def _member_or_404(db: Session, user_id: int, member_id: int) -> models.HouseholdMember:
@@ -84,6 +95,7 @@ async def preview_amazon(
             first_date=min(dates) if dates else None,
             last_date=max(dates) if dates else None,
             total=sum((i.item_total for i in items), Decimal(0)),
+            skipped=meta.rows_skipped,
         ),
     )
 
@@ -180,9 +192,14 @@ def confirm_amazon(
         ))
 
     imp.rows_added, imp.rows_updated, imp.rows_skipped = len(added), updated, skipped
-    db.flush()
-    assign_types(db, user.id, added)
-    db.commit()
+    try:
+        db.flush()
+        assign_types(db, user.id, added)
+        db.commit()
+    except IntegrityError:
+        # Another confirm of the same orders (a double submit) got there first.
+        db.rollback()
+        raise HTTPException(status_code=409, detail="These orders were already imported; refresh and try again")
     stats = rematch(db, user.id, member.id)
     db.refresh(imp)
     return _import_out(imp, member.name, []).model_copy(update={
@@ -347,6 +364,8 @@ def amazon_summary(
 ):
     if end < start:
         raise HTTPException(status_code=422, detail="end must not be before start")
+    if end > _years_after(start, MAX_SUMMARY_YEARS):
+        raise HTTPException(status_code=422, detail=f"Range can't be longer than {MAX_SUMMARY_YEARS} years")
     return build_summary(db, user.id, start, end)
 
 

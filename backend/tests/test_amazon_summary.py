@@ -212,3 +212,24 @@ def test_refund_without_asin_takes_its_orders_single_type(client, db_session, te
     db_session.commit()
     types = {x["name"]: Decimal(x["total"]) for x in _months(client)["months"][0]["by_type"]}
     assert types == {"Home": Decimal("51.00"), "Toys": Decimal("8.00"), "Uncategorized": Decimal("-3.00")}
+
+
+def test_monthly_average_uses_only_full_past_months_in_range(db_session, test_user, member, imp):
+    """Sep 15 - Feb 28 seen on Dec 10: only Oct and Nov count (Sep is partial,
+    Dec is still running, Jan-Feb haven't happened)."""
+    from backend.services.amazon.summary import build_summary
+
+    for day, total in ((date(2026, 9, 16), "100.00"), (date(2026, 10, 3), "30.00"),
+                       (date(2026, 11, 3), "10.00"), (date(2026, 12, 3), "50.00")):
+        _item(db_session, test_user, member, imp, total, order=day)
+    out = build_summary(db_session, test_user.id, date(2026, 9, 15), date(2027, 2, 28), today=date(2026, 12, 10))
+    assert out.members[0].monthly_average == Decimal("20.00")
+    none_full = build_summary(db_session, test_user.id, date(2026, 10, 2), date(2026, 10, 30), today=date(2026, 12, 10))
+    assert none_full.members[0].monthly_average is None
+
+
+def test_summary_refuses_backwards_or_over_ten_year_ranges(client):
+    assert client.get("/amazon/summary", params={"start": "2026-02-01", "end": "2026-01-01"}).status_code == 422
+    assert client.get("/amazon/summary", params={"start": "2016-01-01", "end": "2026-01-02"}).status_code == 422
+    assert client.get("/amazon/summary", params={"start": "2016-01-01", "end": "2026-01-01"}).status_code == 200
+    assert client.get("/amazon/summary", params={"start": "2016-02-29", "end": "2026-02-28"}).status_code == 200
