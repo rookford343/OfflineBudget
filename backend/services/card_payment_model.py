@@ -132,10 +132,11 @@ def pending_card_debits_by_card(
 
 def pending_debits_for_current_statement(
     db: Session, card: models.CreditCard, rows: list[models.AccountPendingTransaction], today: date,
+    account: models.Account | None = None, cards: list[models.CreditCard] | None = None,
 ) -> list[models.AccountPendingTransaction]:
-    """The card's pending bank debits that pay the CURRENT statement: `rows`
-    minus any that already show up on the card as a payment credit for the
-    previous statement.
+    """The card's pending bank debits that pay the statement `balance_due`
+    holds: `rows` minus any that already show up on the card as a payment
+    credit for the PREVIOUS statement.
 
     Live case: autopay for the old statement posted on the card as a payment
     credit three days before the new statement closed, while the matching
@@ -143,36 +144,73 @@ def pending_debits_for_current_statement(
     new statement by hand. Netting that debit against the new statement's
     balance_due read the forecast high by the full payment.
 
-    A debit belongs to the previous statement when the card has a payment
-    credit (same wording test as `_payment_in_transit`, same lookback) that
-    matches it within the coverage slop and is dated on or before the current
-    statement's close. The close is the most recent statement_day on or before
-    `today`, not last_statement_issue_date, which lags a hand-entered
-    statement. Each credit pairs with at most one debit. A credit dated after
-    the close pays the current statement, so its debit still nets."""
-    if not rows or not card.statement_day:
+    The statement in question is the one `balance_due` holds, so the close
+    date is `statement_close_for(card, card.next_payment_date)`, not the most
+    recent close before today (an old statement still on record after a close
+    keeps its own credits and debits). With nothing due (`balance_due` 0), no
+    due date or no statement day, nothing is filtered. A payment credit dated
+    on or before that close paid the previous statement; one dated after it
+    pays this one.
+
+    Credits first pair with POSTED checking debits that pay this card (oldest
+    first, each debit used once, the same pairing as `_payment_in_transit`):
+    a credit whose own debit already posted is spoken for and can't claim a
+    pending one. Only a credit left unpaired claims a pending debit, matching
+    it within the coverage slop, one to one."""
+    if not rows or card.statement_day is None or card.next_payment_date is None:
+        return list(rows)
+    if Decimal(str(card.balance_due or 0)) <= 0:
         return list(rows)
     from backend.services.forecast_engine import _IN_TRANSIT_CREDIT_DAYS, _IN_TRANSIT_DEBIT_LEAD_DAYS
     from backend.services.spending_helpers import is_card_payment
-    from backend.services.statement_reconcile import _FULL_COVERAGE_SLOP  # circular at module level
+    from backend.services.statement_reconcile import _FULL_COVERAGE_SLOP, statement_close_for  # circular at module level
 
-    close = _most_recent_occurrence_on_or_before(card.statement_day, today)
-    credits = [
-        c for c in db.query(models.CreditCardTransaction).filter(
+    close = statement_close_for(card, card.next_payment_date)
+    horizon = today - timedelta(days=_IN_TRANSIT_CREDIT_DAYS)
+    credits = sorted(
+        (c for c in db.query(models.CreditCardTransaction).filter(
             models.CreditCardTransaction.card_id == card.id,
             models.CreditCardTransaction.amount < 0,
-            models.CreditCardTransaction.date >= today - timedelta(days=_IN_TRANSIT_CREDIT_DAYS),
-            models.CreditCardTransaction.date <= close,
-        ).all() if is_card_payment(c.merchant) or is_card_payment(c.description)
-    ]
+            models.CreditCardTransaction.date >= horizon,
+            models.CreditCardTransaction.date <= today,
+        ).all() if is_card_payment(c.merchant) or is_card_payment(c.description)),
+        key=lambda c: c.date,
+    )
+    if not any(c.date <= close for c in credits):
+        return list(rows)
+
+    posted: list[list] = []  # [date, amount still unspent] of posted debits that pay this card
+    if account is not None:
+        peers = cards if cards is not None else [card]
+        for t in db.query(models.Transaction).filter(
+            models.Transaction.user_id == account.user_id,
+            models.Transaction.account_id == account.id,
+            models.Transaction.is_actual == True,  # noqa: E712
+            models.Transaction.amount < 0,
+            models.Transaction.date >= horizon - timedelta(days=_IN_TRANSIT_DEBIT_LEAD_DAYS),
+        ).all():
+            paid = match_payment_card(peers, t.description)
+            if paid is not None and paid.id == card.id:
+                posted.append([t.date, -Decimal(str(t.amount))])
+        posted.sort(key=lambda d: d[0])
+
     previous: set[int] = set()
-    for credit in sorted(credits, key=lambda c: c.date):
-        credit_amount = -Decimal(str(credit.amount))
+    for credit in credits:
+        left = -Decimal(str(credit.amount))
+        for d in posted:
+            if left <= 0:
+                break
+            if d[1] > 0 and d[0] >= credit.date - timedelta(days=_IN_TRANSIT_DEBIT_LEAD_DAYS):
+                used = min(left, d[1])
+                d[1] -= used
+                left -= used
+        if credit.date > close or left <= _FULL_COVERAGE_SLOP:
+            continue
         for row in sorted(rows, key=lambda r: r.date):
             if (
                 id(row) not in previous
                 and row.date >= credit.date - timedelta(days=_IN_TRANSIT_DEBIT_LEAD_DAYS)
-                and abs(-Decimal(str(row.amount)) - credit_amount) <= _FULL_COVERAGE_SLOP
+                and abs(-Decimal(str(row.amount)) - left) <= _FULL_COVERAGE_SLOP
             ):
                 previous.add(id(row))
                 break
@@ -301,7 +339,7 @@ def card_payment_plan(
         # current_balance excludes it, so the estimate needs nothing more.
         pending_paid = sum(
             (-Decimal(str(r.amount)) for r in pending_debits_for_current_statement(
-                db, card, pending_debits.get(card.id, []), today)), Decimal("0"),
+                db, card, pending_debits.get(card.id, []), today, account, cards)), Decimal("0"),
         )
         statement_due = Decimal(str(card.balance_due or 0))
         excess_paid = max(pending_paid - statement_due, Decimal("0")) if statement_due > 0 else Decimal("0")

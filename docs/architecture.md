@@ -128,7 +128,10 @@ locked, "CC Estimate" otherwise) and the snapshot's explain notes read their `ba
 (`_cc_basis_note`). A savings account draws none. Per card, in this order:
 
 - **Locked payoff:** `balance_due` on `next_payment_date`, less any payment already pending at the
-  bank. A due date inside the last week still unpaid is *overdue*: still a payoff, re-planned onto
+  bank, except a pending debit that pays the previous statement: one the card already shows as a
+  payment credit dated on or before the close of the statement `balance_due` holds, left over after
+  the card's credits are paired with posted checking debits first (oldest first, each used once),
+  one debit per credit. Nothing is filtered when `balance_due` is 0. A due date inside the last week still unpaid is *overdue*: still a payoff, re-planned onto
   today after the auto anchor. A due date older than that rolls forward to the next real one. A due
   date reached with nothing due is a paid statement: that month gets no payoff and no flat estimate.
 - **Cycle estimate:** the cycle after the payoff. `carried` (running balance + `card_pending` -
@@ -408,5 +411,5 @@ Hand-bumped alongside `CALC_VERSION`. One line per version, newest last.
 - v21: Safety Margin finds the card payment that holds an early-charged card bill by the card (not its name) and by the charge's own statement, so a charge made before a statement closed is held by that statement's locked payoff and no longer reads the margin low by the bill; a posted early charge dated after the card's last balance refresh is not added back, since the card's balance does not hold it yet, unless it was entered by hand (that raises the balance directly); a pending early charge is never held by a closed statement's locked payoff, only by the next cycle estimate (Left to Spend is unchanged)
 - v22: Safety Margin's floor now hides only a locked card payment, not the whole day: from a locked payoff through to the next income day each day counts as its balance with the locked payoff amounts added back, so a second card's estimate due the same day, and ordinary bills in that stretch, count again (a card already locked no longer hides another card's payment on its due date until that statement closes); the risk banner and weekly digest read the same floor, and the displayed lows are unchanged
 - v23: Checking-level rule top-ups and sweeps are suggestions only; no number counts them until accepted as a planned transfer.
-- v24: a pending card-payment debit that pays the previous statement (the card already shows a matching payment credit dated on or before the current statement close) no longer reduces the current statement's locked payment or the next estimate; it still comes off checking today.
+- v24: a pending card-payment debit that pays the previous statement (the card shows a matching payment credit, with no posted debit of its own, dated on or before the close of the statement `balance_due` holds) no longer reduces that statement's locked payment or the next estimate; it still comes off checking today.
 - v25: a statement entered by hand after its close is no longer erased by a sync that still reports the previous statement: balance_due, its entry time and the due date stay until the provider reports the newer statement.
