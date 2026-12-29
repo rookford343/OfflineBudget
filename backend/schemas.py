@@ -1428,6 +1428,9 @@ class MonthlyCategoryRow(BaseModel):
     month: str
     total: Decimal
     categories: list[CategoryMonthlyTotal]
+    # Real category ids folded into the synthetic "Everything else" band this
+    # month (empty when nothing collapsed); the drill-down queries these.
+    collapsed_category_ids: list[int] = []
 
 
 # ── Import ────────────────────────────────────────────────────────────────────

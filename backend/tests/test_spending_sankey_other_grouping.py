@@ -81,11 +81,11 @@ def test_small_categories_collapse_into_other_uncategorized_stays_separate(db_se
     expense_names = {n["name"] for n in body["nodes"] if n["type"] == "expense"}
 
     assert "Uncategorized" in expense_names, "Uncategorized must never collapse into Other"
-    assert "Other" in expense_names, "categories beyond the cap must collapse into Other"
+    assert "Everything else" in expense_names, "categories beyond the cap must collapse into Other"
     # named categories + Other + Uncategorized, not one node per category
     assert len(expense_names) == _MAX_STACK_CATEGORIES + 2
 
-    other_link = next(l for l in body["links"] if l["target"] == "expense:Other")
+    other_link = next(l for l in body["links"] if l["target"] == "expense:Everything else")
     expected_other_total = sum(
         Decimal("10.00") * (num_categories - i)
         for i in range(_MAX_STACK_CATEGORIES, num_categories)

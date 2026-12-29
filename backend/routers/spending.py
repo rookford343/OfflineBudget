@@ -16,10 +16,12 @@ from backend.services.recent_activity import get_recent_activity
 from backend.services.spending_figures import direct_actual, discretionary_left, mean_total, merge_breakdowns, monthly_averages
 
 # Bands on the stacked monthly chart before the tail collapses into "Other".
-_MAX_STACK_CATEGORIES = 8
+_MAX_STACK_CATEGORIES = 12
 # Sentinel for the synthetic "Other" band; negative so it can never collide
 # with a real category id.
 _OTHER_CATEGORY_ID = -1
+# Never "Other": users have a real top-level category with that name.
+_OTHER_CATEGORY_NAME = "Everything else"
 
 router = APIRouter(prefix="/spending", tags=["spending"])
 
@@ -141,7 +143,7 @@ def spending_monthly_by_category(
 
     # Leaf categories are numerous enough that stacking every one of them
     # produces an unreadable chart, so only the biggest get their own band
-    # across the whole range and the tail collapses into a single "Other".
+    # across the whole range and the tail collapses into a single "Everything else".
     # Ranking spans the range rather than each month so a category keeps the
     # same colour band month to month.
     span_totals: dict[int, Decimal] = {}
@@ -167,16 +169,24 @@ def spending_monthly_by_category(
                 key=lambda kv: span_totals[kv[0]], reverse=True,
             )
         ]
+        # Net-positive tail categories only, matching what the bar sums, so the
+        # drill-down's merchant list covers exactly the band that was clicked.
+        collapsed = sorted(
+            cid for cid, amt in month_data.items() if cid not in named_ids and amt > 0
+        )
         other = sum(
             (amt for cid, amt in month_data.items() if cid not in named_ids),
             Decimal("0"),
         )
         if other > 0:
             cats.append(schemas.CategoryMonthlyTotal(
-                category_id=_OTHER_CATEGORY_ID, category_name="Other",
+                category_id=_OTHER_CATEGORY_ID, category_name=_OTHER_CATEGORY_NAME,
                 color="#9ca3af", total=other,
             ))
-        output.append(schemas.MonthlyCategoryRow(month=month, total=total, categories=cats))
+        output.append(schemas.MonthlyCategoryRow(
+            month=month, total=total, categories=cats,
+            collapsed_category_ids=collapsed if other > 0 else [],
+        ))
     # The average reads the bands as drawn (a category's refund-only month has
     # no band and counts as $0), averaged over the full months shown.
     averages = monthly_averages(
@@ -485,7 +495,7 @@ def spending_sankey(
     expense_totals = {k: v for k, v in expense_totals.items() if v > 0}
 
     # More than _MAX_STACK_CATEGORIES distinct expense categories makes the
-    # diagram unreadable -- collapse the tail into "Other", same pattern the
+    # diagram unreadable -- collapse the tail into "Everything else", same pattern the
     # stacked monthly-by-category chart already uses. "Uncategorized" is
     # diagnostic (it's the signal the user needs to notice he should categorize
     # more), so it's exempt from collapsing regardless of its size.
@@ -503,12 +513,9 @@ def spending_sankey(
         if name == "Uncategorized" or name in named_expense_names
     }
     if other_total > 0:
-        if "Other" in grouped_expense_totals:
-            # A real category is named "Other" -- add collapsed tail to it
-            grouped_expense_totals["Other"] += other_total
-        else:
-            # No collision, assign normally
-            grouped_expense_totals["Other"] = other_total
+        grouped_expense_totals[_OTHER_CATEGORY_NAME] = (
+            grouped_expense_totals.get(_OTHER_CATEGORY_NAME, Decimal("0")) + other_total
+        )
     expense_totals = grouped_expense_totals
 
     nodes: list[schemas.SankeyNode] = []

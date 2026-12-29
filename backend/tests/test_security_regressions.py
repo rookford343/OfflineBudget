@@ -1508,3 +1508,33 @@ def test_summary__last_error_markup__is_html_escaped(db_session):
     assert "<script>alert(1)</script>" not in html_body
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_body
     assert "&amp;amp;" not in html_body  # not double-escaped
+
+
+def test_category_breakdown__foreign_or_unknown_category_ids__are_refused(db_session):
+    """category_ids drill-down must not reveal another user's merchants: one
+    foreign (or nonexistent) id among the list is a 404 for the whole call."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend.routers import budget as budget_router_module
+
+    mine = models.User(username="mine", hashed_password="x", display_name="Mine")
+    theirs = models.User(username="theirs", hashed_password="x", display_name="Theirs")
+    db_session.add_all([mine, theirs])
+    db_session.flush()
+    my_cat = models.Category(user_id=mine.id, name="Mine", type=models.CategoryType.expense,
+                             color="#111111", sort_order=0)
+    their_cat = models.Category(user_id=theirs.id, name="Theirs", type=models.CategoryType.expense,
+                                color="#222222", sort_order=0)
+    db_session.add_all([my_cat, their_cat])
+    db_session.commit()
+
+    app = FastAPI()
+    app.include_router(budget_router_module.router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: mine
+    client = TestClient(app)
+    base = {"year": 2026, "month": 8}
+    for ids in ([their_cat.id], [my_cat.id, their_cat.id], [my_cat.id, 999999]):
+        resp = client.get("/budget/category-breakdown", params={**base, "category_ids": ids})
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Category not found"

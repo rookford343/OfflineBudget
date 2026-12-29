@@ -1,6 +1,7 @@
 from calendar import monthrange
 from datetime import date
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from backend import models
 from backend import schemas
@@ -105,7 +106,8 @@ def set_category_rollover(
 
 @router.get("/category-breakdown", response_model=list[schemas.MerchantSpendingEntry])
 def budget_category_breakdown(
-    category_id: int,
+    category_id: Optional[int] = None,
+    category_ids: Optional[list[int]] = Query(default=None),
     year: int = date.today().year,
     month: int = date.today().month,
     limit: int = 25,
@@ -118,27 +120,48 @@ def budget_category_breakdown(
     Budget page. Includes the category's children, because a budget set on a
     parent is measured against everything beneath it -- which is the whole
     point of budgeting at the top level.
-    """
-    category = db.query(models.Category).filter(
-        models.Category.id == category_id,
-        models.Category.user_id == user.id,
-    ).first()
-    if not category:
-        raise HTTPException(status_code=404, detail="Category not found")
 
-    child_ids = [
-        c.id for c in db.query(models.Category).filter(
+    `category_ids` is the alternative to `category_id` for the Spending chart's
+    synthetic "Everything else" band: those are exact categories (the chart
+    groups by leaf), so no children are added. Every id must belong to the
+    user, otherwise the whole call is a 404.
+    """
+    if (category_id is None) == (not category_ids):
+        raise HTTPException(
+            status_code=400, detail="Pass exactly one of category_id or category_ids",
+        )
+    if category_ids:
+        wanted = set(category_ids)
+        owned = {
+            cid for (cid,) in db.query(models.Category.id).filter(
+                models.Category.id.in_(wanted),
+                models.Category.user_id == user.id,
+            ).all()
+        }
+        if owned != wanted:
+            raise HTTPException(status_code=404, detail="Category not found")
+        target_ids = sorted(wanted)
+    else:
+        category = db.query(models.Category).filter(
+            models.Category.id == category_id,
             models.Category.user_id == user.id,
-            models.Category.parent_id == category_id,
-        ).all()
-    ]
+        ).first()
+        if not category:
+            raise HTTPException(status_code=404, detail="Category not found")
+        child_ids = [
+            c.id for c in db.query(models.Category).filter(
+                models.Category.user_id == user.id,
+                models.Category.parent_id == category_id,
+            ).all()
+        ]
+        target_ids = [category_id] + child_ids
     start = date(year, month, 1)
     end = date(year, month, monthrange(year, month)[1])
 
     from backend.services.spending_helpers import merchant_totals
     rows = merchant_totals(
         db, user.id, start, end,
-        category_ids=[category_id] + child_ids, limit=limit,
+        category_ids=target_ids, limit=limit,
     )
     return [
         schemas.MerchantSpendingEntry(name=name, total=total, count=count)

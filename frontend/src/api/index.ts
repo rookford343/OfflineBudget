@@ -218,6 +218,16 @@ export const budgetApi = {
     api.patch(`/budget/categories/${categoryId}/rollover`, { rollover_enabled: enabled }).then((r) => r.data),
   categoryBreakdown: (categoryId: number, year: number, month: number) =>
     api.get("/budget/category-breakdown", { params: { category_id: categoryId, year, month } }).then((r) => r.data),
+  // The chart's collapsed "Everything else" band: several exact categories.
+  categoryBreakdownByIds: (categoryIds: number[], year: number, month: number) =>
+    api.get("/budget/category-breakdown", {
+      params: { year, month },
+      paramsSerializer: () => {
+        const q = new URLSearchParams({ year: String(year), month: String(month) });
+        categoryIds.forEach((id) => q.append("category_ids", String(id)));
+        return q.toString();
+      },
+    }).then((r) => r.data),
   remove: (allocationId: number) => api.delete(`/budget/${allocationId}`),
   plan: (year: number, month: number) =>
     api.get("/budget/plan", { params: { year, month } }).then((r) => r.data),

@@ -12,6 +12,7 @@ import {
 import { ChevronDown, ChevronRight, HelpCircle, Pencil, X } from "lucide-react";
 import HelpPanel from "../components/HelpPanel";
 import { sortCategoryList, byName } from "../lib/selectOptions";
+import { drillIds } from "../lib/stackDrill";
 
 function isDarkMode(): boolean {
   return document.documentElement.classList.contains("dark");
@@ -268,13 +269,19 @@ export default function Spending() {
     }
   }, [drillCat, monthlyByCat, visibleCatIds]);
 
+  const drillTarget = drillCat
+    ? drillIds(monthlyByCat.find((r: any) => r.month === drillCat.month), drillCat.categoryId)
+    : null;
+
   const { data: drillCatMerchants = [] } = useQuery<any[]>({
-    queryKey: ["category-breakdown", drillCat?.categoryId, drillCat?.month],
+    queryKey: ["category-breakdown", drillCat?.categoryId, drillCat?.month, drillTarget],
     queryFn: () => {
       const [y, m] = drillCat!.month.split("-").map(Number);
-      return budgetApi.categoryBreakdown(drillCat!.categoryId, y, m);
+      return drillTarget && "categoryIds" in drillTarget
+        ? budgetApi.categoryBreakdownByIds(drillTarget.categoryIds, y, m)
+        : budgetApi.categoryBreakdown(drillCat!.categoryId, y, m);
     },
-    enabled: !!drillCat,
+    enabled: !!drillCat && drillTarget !== null,
   });
 
   const drillCatMonthLabel = drillCat
@@ -313,7 +320,7 @@ export default function Spending() {
 
   const ct = chartTheme();
   // Category colours are user-set and some are pale, so white-on-swatch is a
-  // coin flip -- "Other" (#9ca3af) measured 2.54:1 and amber 3.19:1.
+  // coin flip -- "Everything else" (#9ca3af) measured 2.54:1 and amber 3.19:1.
   //
   // Compare both candidates and take the better contrast rather than guessing
   // from a luminance cutoff: a fixed threshold still picked white for both of
