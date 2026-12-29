@@ -68,6 +68,7 @@ async def preview_amazon(
             order_id=p.order_id, line_no=p.line_no, order_date=p.order_date, ship_date=p.ship_date,
             asin=p.asin, product_name=p.product_name, quantity=p.quantity, item_total=p.item_total,
             payment_last4=p.payment_last4, department=p.department,
+            shipped_elsewhere=p.shipped_elsewhere,
         )
         for p in parsed_items
     ]
@@ -179,7 +180,7 @@ def confirm_amazon(
                 order_id=it.order_id, line_no=it.line_no, order_date=it.order_date,
                 ship_date=it.ship_date, asin=it.asin, product_name=it.product_name,
                 quantity=it.quantity, item_total=it.item_total, payment_last4=it.payment_last4,
-                department=it.department,
+                department=it.department, shipped_elsewhere=it.shipped_elsewhere,
             )
             db.add(row)
             added.append(row)
@@ -188,6 +189,11 @@ def confirm_amazon(
             row.asin = it.asin
             row.item_total = it.item_total
             row.department = it.department
+            row.shipped_elsewhere = it.shipped_elsewhere
+            updated += 1
+        elif row.shipped_elsewhere != it.shipped_elsewhere:
+            # Re-import of an already-stored line: pick up gift detection.
+            row.shipped_elsewhere = it.shipped_elsewhere
             updated += 1
         else:
             skipped += 1
@@ -205,7 +211,10 @@ def confirm_amazon(
     imp.rows_added, imp.rows_updated, imp.rows_skipped = len(added), updated, skipped
     try:
         db.flush()
-        assign_types(db, user.id, added)
+        # New lines, plus any still-untyped existing line this file mentions
+        # (a re-import may now know it shipped elsewhere).
+        retype = added + [r for k, r in existing.items() if k in file_keys and r.item_category_id is None]
+        assign_types(db, user.id, retype)
         db.commit()
     except IntegrityError:
         # Another confirm of the same orders (a double submit) got there first.
@@ -411,6 +420,7 @@ def _item_out(i: models.AmazonOrderItem, member_name: str, category_name: Option
         id=i.id, member_name=member_name, order_date=i.order_date, charge_date=i.charge_date,
         product_name=i.product_name, quantity=i.quantity, item_total=i.item_total,
         category_id=i.item_category_id, category_name=category_name, asin=i.asin, department=i.department,
+        shipped_elsewhere=i.shipped_elsewhere,
     )
 
 

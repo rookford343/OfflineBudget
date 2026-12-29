@@ -3167,6 +3167,7 @@ class AmazonItemIn(BaseModel):
     item_total: Decimal = Field(ge=Decimal("-1000000000"), le=Decimal("1000000000"))
     payment_last4: Optional[str] = Field(default=None, max_length=4)
     department: Optional[str] = Field(default=None, max_length=64)
+    shipped_elsewhere: bool = False
 
 
 class AmazonRefundIn(BaseModel):
@@ -3339,3 +3340,4 @@ class AmazonItemOut(BaseModel):
     category_name: Optional[str] = None
     asin: Optional[str] = None
     department: Optional[str] = None
+    shipped_elsewhere: bool = False

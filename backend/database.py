@@ -404,6 +404,8 @@ def upgrade_schema():
         # Already present once rebuild_amazon_tables_if_old has rebuilt the
         # table; then this fails as a duplicate column and is skipped.
         "ALTER TABLE amazon_order_items ADD COLUMN department VARCHAR(64)",
+        # Item shipped to an address other than the buyer's home (gift detection).
+        "ALTER TABLE amazon_order_items ADD COLUMN shipped_elsewhere BOOLEAN NOT NULL DEFAULT 0",
     ]
     with engine.connect() as conn:
         for s in stmts:

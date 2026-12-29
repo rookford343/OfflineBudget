@@ -126,6 +126,7 @@ def test_addresses_not_retained():
     assert names == {
         "order_id", "line_no", "order_date", "ship_date", "asin", "product_name",
         "quantity", "item_total", "payment_last4", "cancelled", "department",
+        "shipped_elsewhere",
     }
     assert not any(w in n for n in names for w in ("address", "gift", "tracking", "serial"))
 

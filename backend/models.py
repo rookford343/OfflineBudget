@@ -346,6 +346,9 @@ class AmazonOrderItem(Base):
     matched_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("transactions.id", ondelete="SET NULL"))
     charge_date: Mapped[date | None] = mapped_column(Date)
     department: Mapped[str | None] = mapped_column(String(64))
+    # Shipped to an address other than the buyer's usual one (a likely gift).
+    # Only this flag is stored; the address itself never is.
+    shipped_elsewhere: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
 
 
 class AmazonRefund(Base):

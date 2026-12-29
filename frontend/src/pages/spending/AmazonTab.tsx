@@ -272,7 +272,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
                 <li key={it.id} className="py-2 flex flex-wrap items-center gap-2 text-sm">
                   <div className="min-w-0 flex-1 basis-48">
                     <p className="truncate">{it.product_name}{it.quantity > 1 ? ` ×${it.quantity}` : ""}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">{it.member_name} · {fmtDate(it.order_date)}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">{it.member_name} · {fmtDate(it.order_date)}{it.shipped_elsewhere && <span className="ml-1 px-1.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" title="Shipped to an address other than your usual one">gift?</span>}</p>
                   </div>
                   <select className="input w-auto max-w-[11rem]" aria-label={`Item type for ${it.product_name}`}
                     value={it.category_id ?? ""} disabled={setType.isPending}

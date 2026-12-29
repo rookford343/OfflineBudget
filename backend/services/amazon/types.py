@@ -1,8 +1,11 @@
-"""Typing Amazon order items: remembered product (ASIN), keyword rules,
-then the item's Amazon department. Anything else stays uncategorized."""
+"""Typing Amazon order items: remembered product (ASIN), shipped-elsewhere
+(Gifts), keyword rules, then the item's Amazon department. Anything else stays
+uncategorized."""
 from sqlalchemy.orm import Session
 
 from backend import models
+
+GIFTS_CATEGORY = "Gifts"
 
 # Seed keyword rules: category name -> keywords (substring, case-insensitive).
 _DEFAULT_RULES: dict[str, tuple[str, ...]] = {
@@ -45,8 +48,9 @@ def _category_ids_by_name(db: Session, user_id: int) -> dict[str, int]:
 
 
 def assign_types(db: Session, user_id: int, items: list[models.AmazonOrderItem]) -> None:
-    """Set item_category_id on items that have none: ASIN memory, then the
-    longest matching keyword rule, then the department default."""
+    """Set item_category_id on items that have none: ASIN memory, then Gifts for
+    items shipped elsewhere (when the user has that category), then the longest
+    matching keyword rule, then the department default."""
     asin_map = {
         a.asin: a.category_id
         for a in db.query(models.AmazonAsinType).filter(models.AmazonAsinType.user_id == user_id)
@@ -62,11 +66,15 @@ def assign_types(db: Session, user_id: int, items: list[models.AmazonOrderItem])
         for dept, name in _DEPARTMENT_CATEGORIES.items()
         if name in cat_ids
     }
+    gifts_id = cat_ids.get(GIFTS_CATEGORY)
     for item in items:
         if item.item_category_id is not None or item.user_id != user_id:
             continue
         if item.asin and item.asin in asin_map:
             item.item_category_id = asin_map[item.asin]
+            continue
+        if item.shipped_elsewhere and gifts_id is not None:
+            item.item_category_id = gifts_id
             continue
         name = item.product_name.lower()
         rule = next((r for r in rules if r.keyword.lower() in name), None)

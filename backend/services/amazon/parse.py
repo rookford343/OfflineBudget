@@ -1,10 +1,13 @@
 """Parse an Amazon "Request Your Data" export (ZIP or bare CSV) in memory.
 
 Pure parsing: no database, no filesystem. ZIP members are read from memory and
-matched by basename only; their names are never used as paths. Addresses, gift
-fields, tracking numbers and serial numbers are never read into the result.
+matched by basename only; their names are never used as paths. Tracking
+numbers and serial numbers are never read into the result. The shipping address
+is read only to decide, per file, whether a line shipped somewhere other than
+the buyer's usual address; that yes/no is all that leaves this module.
 """
 import csv
+import dataclasses
 import functools
 import io
 import re
@@ -41,6 +44,8 @@ REFUND_DATES = ("refund date", "refund completion date", "creation date", "retur
 REFUND_STATUS = ("reversal status", "refund status")
 DEPARTMENT = ("department",)
 WEBSITE = ("website",)
+SHIPPING_ADDRESS = ("shipping address",)
+HOME_ADDRESS_SHARE = 10  # an address on >= 1/10 of a file's lines is a "home" address
 
 # ZIP member basenames (lowercase) recognised as each file kind.
 ORDER_MEMBER_NAMES = ("order history.csv",)
@@ -69,6 +74,7 @@ class ParsedItem:
     payment_last4: str | None
     cancelled: bool
     department: str | None = None
+    shipped_elsewhere: bool = False
 
 
 @dataclass(frozen=True)
@@ -110,6 +116,10 @@ class _Counter:
         self.rows_skipped = 0
         self.lines: dict[str, int] = {}
         self.refund_lines: dict[str, int] = {}
+        # Normalized shipping address per kept item, parallel to the items list.
+        # Internal only: consumed by _flag_shipped_elsewhere, never exposed.
+        self.item_addresses: list[str] = []
+        self.returned_asins: dict[str, set[str]] = {}
 
     def tick(self) -> None:
         """Count every raw CSV line (blank ones too) toward the row cap."""
@@ -185,6 +195,12 @@ def _clean_asin(text: str) -> str | None:
     return asin if asin is None or len(asin) <= MAX_ASIN else None
 
 
+def _norm_address(text: str) -> str:
+    """Lowercase, punctuation to spaces, whitespace collapsed; "" when absent."""
+    cleaned = " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
+    return "" if cleaned in ("", "not available", "n a", "not applicable") else cleaned
+
+
 def _excluded_site(text: str) -> bool:
     return any(word in text.lower() for word in EXCLUDED_WEBSITES)
 
@@ -252,6 +268,7 @@ def _parse_orders(index, reader, counter: _Counter, items: list[ParsedItem]) -> 
     c_status = _find(index, ORDER_STATUS)
     c_dept = _find(index, DEPARTMENT)
     c_site = _find(index, WEBSITE)
+    c_addr = _find(index, SHIPPING_ADDRESS)
 
     for row in _rows(reader, counter):
         counter.read_row()
@@ -296,6 +313,7 @@ def _parse_orders(index, reader, counter: _Counter, items: list[ParsedItem]) -> 
                 department=_clean_text(_cell(row, c_dept)),
             )
         )
+        counter.item_addresses.append(_norm_address(_cell(row, c_addr)))
 
 
 def _refund_completed(status: str) -> bool:
@@ -388,6 +406,22 @@ def _parse_zip(content: bytes, counter: _Counter, items: list, refunds: list) ->
             _parse_csv(data, counter, items, refunds)
 
 
+def _flag_shipped_elsewhere(items: list[ParsedItem], addresses: list[str]) -> list[ParsedItem]:
+    """Home addresses are those on >= 10% of the file's kept lines (two after a
+    move). A line with a known address that isn't one of them shipped elsewhere."""
+    if not items or len(addresses) != len(items):
+        return items
+    counts: dict[str, int] = {}
+    for addr in addresses:
+        if addr:
+            counts[addr] = counts.get(addr, 0) + 1
+    home = {a for a, n in counts.items() if n * HOME_ADDRESS_SHARE >= len(items)}
+    return [
+        dataclasses.replace(item, shipped_elsewhere=True) if addr and addr not in home else item
+        for item, addr in zip(items, addresses)
+    ]
+
+
 def parse_export(content: bytes, filename: str) -> tuple[list[ParsedItem], list[ParsedRefund], ParseMeta]:
     """Parse an uploaded export. Cancelled items are dropped. `filename` is
     only advisory (the kind is detected from the bytes) and is never opened."""
@@ -402,4 +436,5 @@ def parse_export(content: bytes, filename: str) -> tuple[list[ParsedItem], list[
     else:
         _parse_csv(content, counter, items, refunds)
         kind = "csv"
+    items = _flag_shipped_elsewhere(items, counter.item_addresses)
     return items, refunds, ParseMeta(kind, counter.rows_read, counter.rows_skipped)
