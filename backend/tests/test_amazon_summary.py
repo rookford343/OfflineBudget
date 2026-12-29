@@ -233,3 +233,67 @@ def test_summary_refuses_backwards_or_over_ten_year_ranges(client):
     assert client.get("/amazon/summary", params={"start": "2016-01-01", "end": "2026-01-02"}).status_code == 422
     assert client.get("/amazon/summary", params={"start": "2016-01-01", "end": "2026-01-01"}).status_code == 200
     assert client.get("/amazon/summary", params={"start": "2016-02-29", "end": "2026-02-28"}).status_code == 200
+
+
+def _child(db, user, name, parent):
+    c = models.Category(user_id=user.id, name=name, parent_id=parent.id, type=models.CategoryType.expense)
+    db.add(c)
+    db.commit()
+    return c
+
+
+def test_wants_totals_cover_descendants_net_of_refunds(db_session, test_user, member, imp):
+    """Wants = items typed Wants or any descendant, net of refunds; others and untyped excluded."""
+    from backend.services.amazon.summary import build_summary
+
+    wants = _category(db_session, test_user, "Wants")
+    shopping = _child(db_session, test_user, "Shopping", wants)
+    deep = _child(db_session, test_user, "Gadgets", shopping)
+    home = _category(db_session, test_user, "Home")
+    other_wants = _category(db_session, test_user, "Wants Not")  # lookalike name is not Wants
+    _item(db_session, test_user, member, imp, "30.00", order=date(2026, 10, 3), cat=shopping.id, asin="A1")
+    _item(db_session, test_user, member, imp, "10.00", order=date(2026, 10, 4), cat=deep.id, asin="A2")
+    _item(db_session, test_user, member, imp, "5.00", order=date(2026, 10, 5), cat=wants.id, asin="A3")
+    _item(db_session, test_user, member, imp, "99.00", order=date(2026, 10, 6), cat=home.id, asin="A4")
+    _item(db_session, test_user, member, imp, "77.00", order=date(2026, 10, 7), cat=other_wants.id, asin="A5")
+    _item(db_session, test_user, member, imp, "11.00", order=date(2026, 10, 8), asin="A6")
+    shop = _item(db_session, test_user, member, imp, "20.00", order=date(2026, 11, 3), cat=shopping.id, asin="A7")
+    db_session.add(models.AmazonRefund(
+        user_id=test_user.id, member_id=member.id, import_id=imp.id, order_id=shop.order_id, line_no=0,
+        asin="A7", amount=Decimal("8.00"), refund_date=date(2026, 11, 9)))
+    db_session.commit()
+    out = build_summary(db_session, test_user.id, date(2026, 9, 1), date(2026, 11, 30), today=date(2026, 12, 10))
+    by_month = {m.month: m.wants_total for m in out.months}
+    assert by_month == {"2026-10": Decimal("45.00"), "2026-11": Decimal("12.00")}
+    assert out.wants_total == Decimal("57.00")
+    # Sep, Oct, Nov are full months: (0 + 45 + 12) / 3
+    assert out.wants_monthly_average == Decimal("19.00")
+
+
+def test_wants_zero_without_a_wants_category(db_session, test_user, member, imp):
+    from backend.services.amazon.summary import build_summary
+
+    home = _category(db_session, test_user, "Home")
+    _item(db_session, test_user, member, imp, "30.00", order=date(2026, 10, 3), cat=home.id)
+    out = build_summary(db_session, test_user.id, date(2026, 10, 1), date(2026, 10, 31), today=date(2026, 12, 10))
+    assert out.wants_total == 0 and out.wants_monthly_average == 0
+    assert [m.wants_total for m in out.months] == [0]
+
+
+def test_wants_average_none_when_no_full_month(db_session, test_user, member, imp):
+    from backend.services.amazon.summary import build_summary
+
+    out = build_summary(db_session, test_user.id, date(2026, 12, 1), date(2026, 12, 31), today=date(2026, 12, 10))
+    assert out.wants_total == 0 and out.wants_monthly_average is None
+
+
+def test_wants_ignores_other_users_categories(db_session, test_user, member, imp):
+    from backend.services.amazon.summary import build_summary
+
+    stranger = models.User(username="stranger", hashed_password="x", display_name="S")
+    db_session.add(stranger)
+    db_session.commit()
+    their_wants = _category(db_session, stranger, "Wants")
+    _item(db_session, test_user, member, imp, "30.00", order=date(2026, 10, 3), cat=their_wants.id)
+    out = build_summary(db_session, test_user.id, date(2026, 10, 1), date(2026, 10, 31), today=date(2026, 12, 10))
+    assert out.wants_total == 0

@@ -7,6 +7,7 @@ export interface AmazonSummary {
     refunds: string;
     by_member: { member_id: number; name: string; total: string }[];
     by_type: { category_id: number | null; name: string; color: string | null; total: string }[];
+    wants_total: string;
   }[];
   members: {
     member_id: number;
@@ -21,6 +22,8 @@ export interface AmazonSummary {
     percent: string;
     unmatched: { kind: "card" | "checking"; id: number; date: string; amount: string; description: string }[];
   };
+  wants_total: string;
+  wants_monthly_average: string | null;
 }
 
 export interface StackKey { key: string; label: string; color: string }
@@ -71,15 +74,20 @@ export function selectedMonth(
 
 export interface TooltipEntry { name: string; value: number; color: string }
 
-/** Tooltip rows: zero entries dropped, largest first, plus the month total of what's shown. */
+/** Tooltip rows: zero entries dropped, largest first. (The month total comes from the backend, not a sum here.) */
 export function tooltipEntries(
   payload: { name?: unknown; value?: unknown; color?: unknown }[] | undefined,
-): { entries: TooltipEntry[]; total: number } {
-  const entries = (payload ?? [])
+): TooltipEntry[] {
+  return (payload ?? [])
     .map((p) => ({ name: String(p.name ?? ""), value: Number(p.value) || 0, color: String(p.color ?? "") }))
     .filter((e) => e.value !== 0)
     .sort((a, b) => b.value - a.value);
-  return { entries, total: entries.reduce((s, e) => s + e.value, 0) };
+}
+
+/** A month's backend-computed figures (total net of refunds, Wants), for the tooltip and item panel. */
+export function monthFigures(summary: AmazonSummary, month: string | null | undefined): { total: string; wants: string } | null {
+  const m = summary.months.find((x) => x.month === month);
+  return m ? { total: m.total, wants: m.wants_total } : null;
 }
 
 /** "Parent › Child" for a category in a flattened list (see flattenCategories); "#id" if unknown. */

@@ -73,6 +73,20 @@ def _coverage(db: Session, user_id: int, start: date, end: date) -> schemas.Amaz
         amazon_charges_total=total, explained_total=explained, percent=percent, unmatched=unmatched)
 
 
+WANTS = "wants"
+
+
+def _wants_ids(cats: dict[int, models.Category]) -> set[int]:
+    """Ids of the top-level category named "Wants" and everything beneath it."""
+    ids = {c.id for c in cats.values() if c.parent_id is None and c.name.strip().lower() == WANTS}
+    grew = True
+    while grew:
+        more = {c.id for c in cats.values() if c.parent_id in ids and c.id not in ids}
+        grew = bool(more)
+        ids |= more
+    return ids
+
+
 def build_summary(
     db: Session, user_id: int, start: date, end: date, today: date | None = None,
 ) -> schemas.AmazonSummaryOut:
@@ -135,11 +149,13 @@ def build_summary(
             category_id=cat.id if cat else None, name=cat.name if cat else UNCATEGORIZED,
             color=cat.color if cat else None, total=total)
 
+    wants = _wants_ids(cats)
     months = []
     for month in sorted(by_member):
         mm, tt = by_member[month], by_type[month]
         months.append(schemas.AmazonSummaryMonth(
             month=month,
+            wants_total=sum((t for cid, t in tt.items() if cid in wants), ZERO),
             total=sum(mm.values(), ZERO),
             refunds=refunded.get(month, ZERO),
             by_member=[schemas.AmazonMemberMonth(member_id=mid, name=members.get(mid, ""), total=t)
@@ -155,6 +171,12 @@ def build_summary(
          for m in _full_months(start, end, today)},
         _month_key(today),
     )
+    wants_by_month = {
+        m: sum((t for cid, t in by_type.get(m, {}).items() if cid in wants), ZERO) for m in by_type
+    }
+    wants_avg = monthly_averages(
+        {m: {0: wants_by_month.get(m, ZERO)} for m in _full_months(start, end, today)}, _month_key(today),
+    )
     last_import = {
         mid: at for mid, at in db.query(models.AmazonImport.member_id, func.max(models.AmazonImport.imported_at))
         .filter(models.AmazonImport.user_id == user_id).group_by(models.AmazonImport.member_id)
@@ -168,4 +190,8 @@ def build_summary(
             monthly_average=averages[mid] if averages is not None else None,
             last_import_date=at.date() if at else None,
         ))
-    return schemas.AmazonSummaryOut(months=months, members=member_out, coverage=_coverage(db, user_id, start, end))
+    return schemas.AmazonSummaryOut(
+        months=months, members=member_out, coverage=_coverage(db, user_id, start, end),
+        wants_total=sum(wants_by_month.values(), ZERO),
+        wants_monthly_average=wants_avg[0] if wants_avg is not None else None,
+    )

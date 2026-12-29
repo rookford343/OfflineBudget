@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { categoryLabel, currentReviewItem, reviewPosition, selectedMonth, stackRows, tooltipEntries, type AmazonSummary } from "./amazonSummary";
+import { categoryLabel, currentReviewItem, monthFigures, reviewPosition, selectedMonth, stackRows, tooltipEntries, type AmazonSummary } from "./amazonSummary";
 
 const summary: AmazonSummary = {
   months: [
     {
       month: "2026-10", total: "30.00", refunds: "0.00",
       by_member: [{ member_id: 1, name: "Ann", total: "20.00" }, { member_id: 2, name: "Bo", total: "10.00" }],
-      by_type: [{ category_id: 5, name: "Pets", color: "#112233", total: "25.00" }, { category_id: null, name: "Untyped", color: null, total: "5.00" }],
+      by_type: [{ category_id: 5, name: "Pets", color: "#112233", total: "25.00" }, { category_id: null, name: "Untyped", color: null, total: "5.00" }], wants_total: "0",
     },
-    { month: "2026-11", total: "-4.00", refunds: "4.00", by_member: [], by_type: [] },
+    { month: "2026-11", total: "-4.00", refunds: "4.00", by_member: [], by_type: [], wants_total: "0" },
     {
       month: "2026-12", total: "8.00", refunds: "0.00",
       by_member: [{ member_id: 2, name: "Bo", total: "8.00" }],
-      by_type: [{ category_id: 7, name: "Books", color: null, total: "8.00" }],
+      by_type: [{ category_id: 7, name: "Books", color: null, total: "8.00" }], wants_total: "0",
     },
   ],
   members: [
@@ -20,6 +20,8 @@ const summary: AmazonSummary = {
     { member_id: 2, name: "Bo", total: "18.00", monthly_average: "9.00", last_import_date: "2026-12-01" },
   ],
   coverage: { amazon_charges_total: "0", explained_total: "0", percent: "0", unmatched: [] },
+  wants_total: "0",
+  wants_monthly_average: null,
 };
 
 describe("stackRows", () => {
@@ -77,18 +79,26 @@ describe("selectedMonth", () => {
 });
 
 describe("tooltipEntries", () => {
-  test("drops zero rows, sorts by amount desc, totals the rest", () => {
+  test("drops zero rows and sorts by amount desc", () => {
     const r = tooltipEntries([
       { name: "A", value: 5, color: "#111" },
       { name: "B", value: 0, color: "#222" },
       { name: "C", value: 12.5, color: "#333" },
       { name: "D", value: "3", color: "#444" },
     ]);
-    expect(r.entries.map((e) => e.name)).toEqual(["C", "A", "D"]);
-    expect(r.total).toBe(20.5);
+    expect(r.map((e) => e.name)).toEqual(["C", "A", "D"]);
   });
   test("empty or missing payload gives no rows", () => {
-    expect(tooltipEntries(undefined)).toEqual({ entries: [], total: 0 });
+    expect(tooltipEntries(undefined)).toEqual([]);
+  });
+});
+
+describe("monthFigures", () => {
+  test("returns the backend total and wants for a month, null for an unknown one", () => {
+    const s2 = { ...summary, months: summary.months.map((m) => ({ ...m, wants_total: m.month === "2026-10" ? "12.00" : "0" })) };
+    expect(monthFigures(s2, "2026-10")).toEqual({ total: "30.00", wants: "12.00" });
+    expect(monthFigures(s2, "2030-01")).toBeNull();
+    expect(monthFigures(s2, null)).toBeNull();
   });
 });
 

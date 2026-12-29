@@ -3284,6 +3284,8 @@ class AmazonSummaryMonth(BaseModel):
     refunds: Decimal  # positive amount refunded in this month
     by_member: list[AmazonMemberMonth]
     by_type: list[AmazonTypeMonth]
+    # Net spend (refunds subtracted) on items typed "Wants" or anything under it.
+    wants_total: Decimal = Decimal(0)
 
 
 class AmazonSummaryMember(BaseModel):
@@ -3314,6 +3316,9 @@ class AmazonSummaryOut(BaseModel):
     months: list[AmazonSummaryMonth]
     members: list[AmazonSummaryMember]
     coverage: AmazonCoverage
+    # What skipping Wants would have saved: range total, and the mean over full months (None if none).
+    wants_total: Decimal = Decimal(0)
+    wants_monthly_average: Optional[Decimal] = None
 
 
 class AmazonItemOut(BaseModel):

@@ -8,7 +8,7 @@ import AmazonUntypedReview from "./AmazonUntypedReview";
 import { fmt, fmtDate } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { flattenCategories, sortCategoryList } from "../../lib/selectOptions";
-import { categoryLabel, selectedMonth, stackRows, tooltipEntries, AMAZON_PALETTE, type AmazonSummary } from "../../lib/amazonSummary";
+import { categoryLabel, selectedMonth, stackRows, tooltipEntries, monthFigures, AMAZON_PALETTE, type AmazonSummary } from "../../lib/amazonSummary";
 import { useBalancesHidden } from "../../store/balanceVisibility";
 
 interface Props {
@@ -141,8 +141,9 @@ export default function AmazonTab({ start, end, ct }: Props) {
               allowEscapeViewBox={{ x: false, y: false }}
               content={({ active, payload, label }: any) => {
                 if (!active) return null;
-                const { entries, total } = tooltipEntries(payload);
+                const entries = tooltipEntries(payload);
                 if (entries.length === 0) return null;
+                const fig = monthFigures(summary, label);
                 return (
                   <div className="rounded-md px-3 py-2 text-xs shadow-md"
                     style={{ background: ct.tooltip, border: `1px solid ${ct.tooltipBorder}`, color: ct.tooltipText }}>
@@ -154,9 +155,14 @@ export default function AmazonTab({ start, end, ct }: Props) {
                         <span className="tabular-nums">{money(e.value)}</span>
                       </p>
                     ))}
-                    <p className="flex justify-between gap-4 mt-1 pt-1 border-t font-medium" style={{ borderColor: ct.tooltipBorder }}>
-                      <span>Total</span><span className="tabular-nums">{money(total)}</span>
-                    </p>
+                    {fig && (
+                      <p className="flex justify-between gap-4 mt-1 pt-1 border-t font-medium" style={{ borderColor: ct.tooltipBorder }}>
+                        <span>Total</span><span className="tabular-nums">{money(fig.total)}</span>
+                      </p>
+                    )}
+                    {fig && Number(fig.wants) !== 0 && (
+                      <p className="flex justify-between gap-4"><span>Wants</span><span className="tabular-nums">{money(fig.wants)}</span></p>
+                    )}
                   </div>
                 );
               }} />
@@ -166,6 +172,14 @@ export default function AmazonTab({ start, end, ct }: Props) {
             ))}
           </BarChart>
         </ResponsiveContainer>
+      </div>
+
+      <div className="card">
+        <p className="text-sm font-medium">Could have saved by skipping Wants</p>
+        <p className="text-2xl font-bold tabular-nums">{money(summary.wants_total)} <span className="text-sm font-normal text-gray-500 dark:text-gray-400">this period</span></p>
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          {summary.wants_monthly_average != null ? `${money(summary.wants_monthly_average)} / mo average` : "No full month yet"}
+        </p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -231,7 +245,10 @@ export default function AmazonTab({ start, end, ct }: Props) {
       {month && (
         <div className="card">
           <div className="flex flex-wrap items-center gap-2 mb-3">
-            <h3 className="font-semibold text-sm mr-auto">Items in {month}</h3>
+            <h3 className="font-semibold text-sm mr-auto">
+              Items in {month}
+              {(() => { const f = monthFigures(summary, month); return f && Number(f.wants) !== 0 ? <span className="font-normal text-xs text-gray-500 dark:text-gray-400"> · Wants: {money(f.wants)}</span> : null; })()}
+            </h3>
             <select className="input w-auto" aria-label="Filter by person" value={personFilter} onChange={(e) => setPersonFilter(e.target.value)}>
               <option value="">All people</option>
               {summary.members.map((m) => <option key={m.member_id} value={m.member_id}>{m.name}</option>)}
