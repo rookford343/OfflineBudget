@@ -99,18 +99,31 @@ export function describeSplit(
   return `${parts.join(", ")}.`;
 }
 
-/** The server's preview of the next payout (POST /bonus-plans/allocation/preview). */
+/** The server's preview of the next payout (POST /bonus-plans/allocation/preview).
+ * Every dollar figure here is the server's; the page only words it. */
 export type PayoutPreview = {
   date: string;
   total: string;
   legs: { account_id: number; amount: string }[];
-  keep: { account_id: number; amount: string; low_amount: string | null; low_date: string | null } | null;
+  keep: {
+    account_id: number;
+    /** What the keep step adds to checking beyond the split without it. */
+    amount: string;
+    /** What the low asked for, before the bonus capped it. */
+    need: string;
+    reason: "not_needed" | "covered" | "partial" | "shortfall_rule";
+    /** What stays in checking anyway (the rest after the kept amount). */
+    leftover: string;
+    low_amount: string | null;
+    low_date: string | null;
+  } | null;
   stays: string;
 };
 
 /** "$25,000.00 to Money Market, $5,000.00 stays in checking to cover the low of
  * −$4,245.51 on Sep 25, 2027, $656.00 stays in checking." -- the preview line
- * for a split the server sized (keep reserve included). */
+ * for a split the server sized (keep reserve included). Each reason gets its
+ * own truthful wording; no money is added or subtracted here. */
 export function describePayoutPreview(
   p: PayoutPreview,
   nameOf: (accountId: number) => string,
@@ -118,19 +131,28 @@ export function describePayoutPreview(
   fmtDate: (d: string) => string,
 ): string {
   const parts = p.legs.filter((l) => Number(l.amount) > 0).map((l) => `${fmt(Number(l.amount))} to ${nameOf(l.account_id)}`);
-  const kept = p.keep ? Number(p.keep.amount) : 0;
+  const k = p.keep;
   const lowText =
-    p.keep && p.keep.low_amount != null && p.keep.low_date != null
-      ? `${fmt(Number(p.keep.low_amount)).replace("-", "\u2212")} on ${fmtDate(p.keep.low_date)}`
+    k && k.low_amount != null && k.low_date != null
+      ? `${fmt(Number(k.low_amount)).replace("-", "\u2212")} on ${fmtDate(k.low_date)}`
       : null;
-  if (p.keep && lowText) {
-    parts.push(
-      kept > 0
-        ? `${fmt(kept)} stays in checking to cover the low of ${lowText}`
-        : `nothing extra is kept, since the low of ${lowText} stays above your cushion`,
-    );
+  if (k?.reason === "shortfall_rule") {
+    parts.push("nothing extra is kept: the bonus is below your fixed steps, so the shortfall rule sends it all to the shortfall account");
+  } else if (k && lowText) {
+    if (k.reason === "covered") {
+      parts.push(`${fmt(Number(k.amount))} stays in checking to cover the low of ${lowText}`);
+    } else if (k.reason === "partial") {
+      const short = `which needs ${fmt(Number(k.need))} (the bonus is too small, or the steps before the keep step take`;
+      parts.push(
+        Number(k.amount) > 0
+          ? `${fmt(Number(k.amount))} stays in checking toward the low of ${lowText}, ${short} the rest)`
+          : `nothing can be kept toward the low of ${lowText}, ${short} it all)`,
+      );
+    } else {
+      parts.push(`nothing extra is kept, since the low of ${lowText} stays above your cushion`);
+    }
   }
-  const leftover = Math.max(0, Number(p.stays) - kept);
+  const leftover = Number(k ? k.leftover : p.stays);
   if (leftover > 0 || parts.length === 0) parts.push(`${fmt(leftover)} stays in checking`);
   return `${parts.join(", ")}.`;
 }

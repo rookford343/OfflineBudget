@@ -3062,7 +3062,10 @@ class BonusPreviewLeg(BaseModel):
 
 class BonusPreviewKeep(BaseModel):
     account_id: int
-    amount: Decimal  # what stays in the account to cover the low
+    amount: Decimal  # what the keep step adds to checking beyond the no-keep split
+    need: Decimal  # what the low asked for, before the bonus capped it
+    reason: Literal["not_needed", "covered", "partial", "shortfall_rule"]
+    leftover: Decimal  # what stays in checking anyway (stays minus amount)
     low_amount: Optional[Decimal] = None  # the forecast low it covers
     low_date: Optional[date_type] = None
 

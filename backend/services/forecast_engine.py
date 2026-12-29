@@ -947,7 +947,9 @@ def build_forecast(
 ) -> list[ForecastEntry]:
     # `size_keep_steps=False` is only for the dry run that sizes a bonus
     # allocation "keep" step (services/bonus_allocation.py): the walk treats
-    # keep steps as reserving 0, so sizing cannot recurse into itself.
+    # keep steps as reserving 0. Every walk inside that dry run (this one's
+    # bridge included) is passed the flag too, so sizing never sizes another
+    # payout and its cost stays one dry run per payout.
     # Imported here: the model reads this module's date helpers, so a
     # top-level import would be circular.
     from backend.services.card_payment_model import (
@@ -1221,6 +1223,7 @@ def build_forecast(
             proposal=proposal,
             include_unbilled_card_bills=include_unbilled_card_bills,
             replan_overdue_card_payoffs=replan_overdue_card_payoffs,
+            size_keep_steps=size_keep_steps,
         )
         opening = bridge[-1].projected_balance if bridge else current_balance
         balance = opening - walked_actuals_sum

@@ -10,7 +10,10 @@ same way it injects PlannedTransfer rows.
 A "keep" step reserves part of the bonus in the source account: enough to
 cover that account's forecast low from the payout until the next bonus into
 it. The reserve is sized by a dry-run forecast (_keep_sizing) and handed to
-split_bonus as a plain mapping, so split_bonus stays pure.
+split_bonus as a plain mapping, so split_bonus stays pure. The keep step also
+guarantees the result: the money that stays in checking rises by at least the
+sized need versus the split without a keep step, so later steps that do not
+shrink one-for-one (percent legs, coarser rounding) are cut to make up the rest.
 """
 from __future__ import annotations
 
@@ -48,29 +51,60 @@ def round_up(amount: Decimal, to: Decimal | None) -> Decimal:
     return ((amount / step).to_integral_value(rounding=ROUND_CEILING) * step).quantize(CENT)
 
 
+def _ceil_to(amount: Decimal, to: Decimal | None) -> Decimal:
+    """Ceil `amount` to a multiple of `to`, or to cents when `to` is unset."""
+    step = to if to is not None and to > 0 else CENT
+    return ((amount / step).to_integral_value(rounding=ROUND_CEILING) * step).quantize(CENT)
+
+
+def moved_out(legs: list[tuple[int, Decimal]], source_id: int) -> Decimal:
+    """What a split takes out of the source account (a leg to the source
+    itself is not a transfer)."""
+    return sum((a for acct, a in legs if acct != source_id), Decimal("0"))
+
+
+def shortfall_applies(total: Decimal, steps: list, shortfall_account_id: int | None) -> bool:
+    """The bonus cannot cover the fixed steps and a shortfall account is set."""
+    fixed_needed = sum((s.value for s in steps if s.kind == "fixed"), Decimal("0"))
+    return total < fixed_needed and shortfall_account_id is not None
+
+
 def waterfall(
     total: Decimal,
     steps: list,
     shortfall_account_id: int | None,
     shortfall_round_to: Decimal | None,
     keep_reserves: dict[int, Decimal] | None = None,
+    keep_needs: dict[int, Decimal] | None = None,
 ) -> tuple[list[tuple[int, Decimal]], dict[int, Decimal]]:
     """The waterfall behind split_bonus: (account_id, amount) legs plus how
-    much each keep step actually held back (step id -> amount)."""
+    much each keep step actually held back (step id -> amount).
+
+    `keep_needs` (keep step id -> the uncapped need the reserve was sized
+    from) makes the keep step a guarantee: the money staying in the source
+    account must exceed what the same split without a keep step leaves by at
+    least the need. Holding back the reserve only does that when the later
+    steps shrink one-for-one, which a percent leg (a share of the total) or a
+    coarser rounding does not; so any shortfall is taken out of the later
+    legs, last step first, each cut rounded UP to that leg's own rounding so
+    the leg stays a multiple of it. Earlier steps are never cut, and when the
+    bonus cannot cover the need the later legs go to zero and no further."""
     keep_reserves = keep_reserves or {}
+    keep_needs = keep_needs or {}
     # The shortfall rule is about the fixed amounts only: a keep step never
     # makes a bonus "short".
-    fixed_needed = sum((s.value for s in steps if s.kind == "fixed"), Decimal("0"))
-
-    if total < fixed_needed and shortfall_account_id is not None:
+    if shortfall_applies(total, steps, shortfall_account_id):
         amt = round_down(total, shortfall_round_to)
         return ([(shortfall_account_id, amt)] if amt > 0 else []), {}
 
     results: list[tuple[int, Decimal]] = []
+    after_keep: list[tuple[int, Decimal | None]] = []  # (index into results, round_to) of legs after the keep step
     kept: dict[int, Decimal] = {}
+    keep_step = None
     remaining = total
     for s in steps:
         if s.kind == "keep":
+            keep_step = s
             # Stays in the source account: capped at what is left at this
             # position, never a transfer.
             held = min(keep_reserves.get(getattr(s, "id", None), Decimal("0")), remaining)
@@ -87,7 +121,25 @@ def waterfall(
         remaining -= amt
         if amt == 0:
             continue
+        if keep_step is not None:
+            after_keep.append((len(results), s.round_to))
         results.append((s.account_id, amt))
+
+    need = keep_needs.get(getattr(keep_step, "id", None), Decimal("0")) if keep_step is not None else Decimal("0")
+    if need > 0 and after_keep:
+        without, _ = waterfall(total, steps, shortfall_account_id, shortfall_round_to)
+        source = keep_step.account_id
+        deficit = need - (moved_out(without, source) - moved_out(results, source))
+        for i, step_round in reversed(after_keep):
+            if deficit <= 0:
+                break
+            acct, amt = results[i]
+            if acct == source:
+                continue  # cutting it would not put anything more in the source
+            cut = min(amt, _ceil_to(deficit, step_round))
+            results[i] = (acct, amt - cut)
+            deficit -= cut
+        results = [(a, m) for a, m in results if m > 0]
     return results, kept
 
 
@@ -97,12 +149,14 @@ def split_bonus(
     shortfall_account_id: int | None,
     shortfall_round_to: Decimal | None,
     keep_reserves: dict[int, Decimal] | None = None,
+    keep_needs: dict[int, Decimal] | None = None,
 ) -> list[tuple[int, Decimal]]:
     """Waterfall `total` across `steps` (in position order), returning
     (account_id, amount) pairs. Whatever isn't moved stays in checking.
-    `keep_reserves` maps a keep step's id to the amount it holds back (sized
-    by allocation_transfers; this function stays pure)."""
-    return waterfall(total, steps, shortfall_account_id, shortfall_round_to, keep_reserves)[0]
+    `keep_reserves` maps a keep step's id to the amount it holds back and
+    `keep_needs` to the need it was sized from (both sized by
+    allocation_transfers; this function stays pure)."""
+    return waterfall(total, steps, shortfall_account_id, shortfall_round_to, keep_reserves, keep_needs)[0]
 
 
 @dataclass(frozen=True)
@@ -117,6 +171,7 @@ class AllocationTransfer:
 @dataclass(frozen=True)
 class KeepSizing:
     reserve: Decimal  # uncapped; the waterfall caps it at what remains
+    need: Decimal  # cushion + floor - low, before rounding up; 0 when the low stays above it
     low_amount: Decimal | None
     low_date: date | None
 
@@ -124,7 +179,10 @@ class KeepSizing:
 @dataclass(frozen=True)
 class KeepInfo:
     account_id: int
-    amount: Decimal  # what the waterfall really held back
+    amount: Decimal  # what the keep step really adds to checking: stays with it minus stays without it
+    need: Decimal  # uncapped: what the low asked for before the bonus capped it
+    reason: str  # "not_needed" | "covered" | "partial" | "shortfall_rule"
+    leftover: Decimal  # what stays in checking anyway (stays minus amount)
     low_amount: Decimal | None
     low_date: date | None
 
@@ -135,7 +193,7 @@ class PayoutPreview:
     total: Decimal
     legs: list[tuple[int, Decimal]]
     keep: KeepInfo | None
-    stays: Decimal  # everything left in the source account, keep included
+    stays: Decimal  # everything left in the source account, keep included (legs to the source itself do not move)
     source_account_id: int
 
 
@@ -158,7 +216,9 @@ class _Config:
 # build_forecast calls allocation_transfers on every walk (bridges and every
 # account's year views included) and each keep sizing is itself a full
 # forecast walk. The reserve is memoized per (user, payout date, source
-# account, config) on the Session, and dropped on any write through it.
+# account, config, overrides, scenario proposal) on the Session, and dropped
+# on any write through it. A proposal is keyed by identity for the life of one
+# request (the entry keeps the proposal alive, so its id cannot be reused).
 
 _CACHE_KEY = "bonus_keep_sizing"
 _DRAFT_KEY = "bonus_allocation_draft"
@@ -306,13 +366,18 @@ def _keep_sizing(
 ) -> KeepSizing:
     """How much of the payout on `d` must stay in `source_id` so its forecast
     never falls below the user's cushion (plus the step's extra floor) before
-    the next bonus into the same account. Sized on a dry-run forecast where
-    this account's keep steps reserve nothing, so it cannot recurse."""
+    the next bonus into the same account. Sized on a dry-run forecast that is
+    passed size_keep_steps=False, as is every walk inside it (its bridge
+    included), so sizing never sizes another payout: the cost is one dry run
+    per payout, not a tree of them. Because earlier payouts reserve nothing in
+    that walk, a later payout is sized from a lower start than the real walk
+    has, which only ever over-reserves."""
     cache: dict = db.info.setdefault(_CACHE_KEY, {})
     overrides_key = tuple(sorted((o["recurring_item_id"], str(o["amount_delta"])) for o in overrides or []))
-    key = (user.id, d, source_id, cfg.signature, overrides_key, date.today())
-    if proposal is None and key in cache:
-        return cache[key]
+    key = (user.id, d, source_id, cfg.signature, overrides_key, id(proposal), date.today())
+    hit = cache.get(key)
+    if hit is not None and hit[1] is proposal:
+        return hit[0]
 
     from backend.services import forecast_engine
     from backend.services.cushion import cushion_for
@@ -324,15 +389,14 @@ def _keep_sizing(
         overrides=overrides, proposal=proposal, size_keep_steps=False,
     )
     if not entries:
-        sizing = KeepSizing(Decimal("0"), None, None)
+        sizing = KeepSizing(Decimal("0"), Decimal("0"), None, None)
     else:
         low = min(entries, key=lambda e: e.projected_balance)
         floor = cushion_for(user) + (step.value or Decimal("0"))
-        need = floor - Decimal(low.projected_balance)
+        need = max(floor - Decimal(low.projected_balance), Decimal("0"))
         reserve = round_up(need, step.round_to) if need > 0 else Decimal("0")
-        sizing = KeepSizing(reserve, Decimal(low.projected_balance), low.date)
-    if proposal is None:
-        cache[key] = sizing
+        sizing = KeepSizing(reserve, need, Decimal(low.projected_balance), low.date)
+    cache[key] = (sizing, proposal)
     return sizing
 
 
@@ -341,20 +405,38 @@ def _split_group(
     later_payouts: list[date], overrides, proposal, size_keep_steps: bool,
 ) -> tuple[list[tuple[int, Decimal]], KeepInfo | None]:
     reserves: dict[int, Decimal] = {}
+    needs: dict[int, Decimal] = {}
     sizing: KeepSizing | None = None
     keep_step = None
+    shortfall = False
     if size_keep_steps:
         # Only the first keep step on the source account is honored (the API
         # allows one); a keep step on another account is not this payout's.
         keep_step = next((s for s in cfg.steps if s.kind == "keep" and s.account_id == source_id), None)
-        if keep_step is not None:
+        shortfall = keep_step is not None and shortfall_applies(total, cfg.steps, cfg.shortfall_account_id)
+        if keep_step is not None and not shortfall:
             sizing = _keep_sizing(db, user, cfg, keep_step, d, source_id, later_payouts, overrides, proposal)
             reserves[keep_step.id] = sizing.reserve
+            needs[keep_step.id] = sizing.need
     steps = [s for s in cfg.steps if s.kind != "keep" or s is keep_step]
-    legs, kept = waterfall(total, steps, cfg.shortfall_account_id, cfg.shortfall_round_to, reserves)
-    info = None
-    if keep_step is not None and sizing is not None:
-        info = KeepInfo(source_id, kept.get(keep_step.id, Decimal("0")), sizing.low_amount, sizing.low_date)
+    legs, _ = waterfall(total, steps, cfg.shortfall_account_id, cfg.shortfall_round_to, reserves, needs)
+    if keep_step is None:
+        return legs, None
+    if shortfall:
+        return legs, KeepInfo(source_id, Decimal("0"), Decimal("0"), "shortfall_rule",
+                              total - moved_out(legs, source_id), None, None)
+    # What the keep step really adds to checking is measured against the same
+    # split with no keep step, not taken from the reserve it asked for.
+    base, _ = waterfall(total, steps, cfg.shortfall_account_id, cfg.shortfall_round_to)
+    gain = moved_out(base, source_id) - moved_out(legs, source_id)
+    if sizing.need <= 0:
+        reason = "not_needed"
+    elif gain >= sizing.need:
+        reason = "covered"
+    else:
+        reason = "partial"
+    leftover = total - moved_out(legs, source_id) - gain
+    info = KeepInfo(source_id, gain, sizing.need, reason, leftover, sizing.low_amount, sizing.low_date)
     return legs, info
 
 
@@ -380,7 +462,8 @@ def allocation_transfers(
     are the same scenario inputs, handed on to keep sizing's dry-run forecast.
 
     `size_keep_steps=False` makes every keep step reserve 0 -- the dry run
-    that sizes a keep step uses it so sizing never recurses."""
+    that sizes a keep step uses it (and passes it on to every walk inside the
+    dry run) so sizing never sizes another payout."""
     override_map = override_map or {}
     cfg = _load_config(db, user)
     if cfg is None:
@@ -431,5 +514,7 @@ def next_payout_preview(db: Session, user: models.User, today: date | None = Non
     later = _later_payouts_by_source(groups)
     total = groups[(d, source_id)]
     legs, keep = _split_group(db, user, cfg, d, source_id, total, later.get(source_id, []), None, None, True)
-    moved = sum((a for _, a in legs), Decimal("0"))
-    return PayoutPreview(date=d, total=total, legs=legs, keep=keep, stays=total - moved, source_account_id=source_id)
+    return PayoutPreview(
+        date=d, total=total, legs=legs, keep=keep,
+        stays=total - moved_out(legs, source_id), source_account_id=source_id,
+    )

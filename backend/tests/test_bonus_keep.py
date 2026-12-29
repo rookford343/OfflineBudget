@@ -168,7 +168,7 @@ def test_the_dry_run_does_not_size_keep_steps_and_is_memoized(db_session, monkey
     window = (date(2027, 1, 1), date(2027, 12, 31))
     allocation_transfers(db_session, user, *window)
     first = calls.count(False)
-    assert first == 1, "one dry run for the one payout in the window"
+    assert first == 2, "one dry run for the one payout in the window, plus its bridge walk"
     allocation_transfers(db_session, user, *window)
     assert calls.count(False) == first, "second call reuses the memoized reserve"
 
@@ -266,3 +266,298 @@ def test_allocation_rejects_a_keep_step_on_a_non_checking_account(db_session):
     assert _client(db_session, user).put("/bonus-plans/allocation", json=body).status_code == 422
     assert _client(db_session, user).post("/bonus-plans/allocation/preview", json=body).status_code == 422
 
+
+
+# ── fix wave: sizing cost, the stays-in-checking guarantee, honest preview ──
+
+import backend.services.forecast_engine as fe  # noqa: E402
+from backend.services.cushion import cushion_for  # noqa: E402
+from backend.services.forecast_engine import ScenarioProposal, build_quarters  # noqa: E402
+
+
+def _custom(db, name, *, rent, steps_fn, rent_start=date(2027, 5, 1)):
+    """One April payout (net 14,000, next one Apr 14 2028), rent on the 1st."""
+    user, checking, mm, savings = _seed_user_and_accounts(db, name)
+    checking.current_balance = Decimal("1000")
+    _seed_plan(db, user, checking, month=4, day=15, fixed_gross="20000", year=2027)
+    plan = db.query(models.BonusPlan).filter_by(user_id=user.id).one()
+    db.add(models.BonusPlanYear(plan_id=plan.id, year=2028, gross_amount=Decimal("20000")))
+    if Decimal(rent) > 0:
+        db.add(models.RecurringItem(
+            user_id=user.id, account_id=checking.id, name="Rent", amount=Decimal(rent),
+            type=models.RecurringType.expense, frequency=models.RecurringFrequency.monthly,
+            day_of_month=1, start_date=rent_start))
+    db.commit()
+    _add_steps(db, user, steps_fn(checking, mm, savings))
+    return user, checking, mm, savings
+
+
+def _low_after(db, user, checking, a=BONUS_DAY, b=NEXT_BONUS_DAY):
+    entries = build_forecast(db, user.id, checking.id, a, b - date.resolution)
+    return min(e.projected_balance for e in entries)
+
+
+def _spy_build_forecast(monkeypatch):
+    real = fe.build_forecast
+    calls: list[tuple[bool, int]] = []  # (size_keep_steps, nesting depth)
+    depth = [0]
+
+    def spy(*a, **kw):
+        calls.append((kw.get("size_keep_steps", True), depth[0]))
+        depth[0] += 1
+        try:
+            return real(*a, **kw)
+        finally:
+            depth[0] -= 1
+
+    monkeypatch.setattr(fe, "build_forecast", spy)
+    return calls
+
+
+def _two_bonus_years_user(db, name):
+    user, checking, mm, savings = _seed_user_and_accounts(db, name)
+    checking.current_balance = Decimal("1000")
+    for m in (3, 9):
+        _, plan = _seed_plan(db, user, checking, month=m, day=15, fixed_gross="20000", year=2027)
+        for y in range(2028, 2032):
+            db.add(models.BonusPlanYear(plan_id=plan.id, year=y, gross_amount=Decimal("20000")))
+    db.add(models.RecurringItem(
+        user_id=user.id, account_id=checking.id, name="Rent", amount=Decimal("300"),
+        type=models.RecurringType.expense, frequency=models.RecurringFrequency.monthly,
+        day_of_month=1, start_date=date(2027, 1, 1)))
+    db.commit()
+    _add_steps(db, user, [
+        _step(mm.id, "fixed", Decimal("5000")), _step(checking.id, "keep", None, Decimal("1000")),
+        _step(savings.id, "rest", None, Decimal("1000")),
+    ])
+    prop = ScenarioProposal(expenses=(models.PlannedExpense(
+        id=-1, user_id=user.id, name="x", amount=Decimal("10"),
+        expected_date=date(2027, 1, 20), account_id=checking.id),))
+    return user, checking, prop
+
+
+# I1: cost
+
+def test_a_dry_run_never_sizes_a_keep_step_not_even_in_its_bridge(db_session, monkeypatch):
+    user, checking, mm, savings, _ = _scenario(db_session, "c1")
+    calls = _spy_build_forecast(monkeypatch)
+    # A window that starts after the horizon, so the dry run has a bridge.
+    build_forecast(db_session, user.id, checking.id, date(2028, 1, 1), date(2028, 2, 1))
+    nested = [flag for flag, depth in calls if depth > 0]
+    assert nested, "the walk must have made nested (bridge/dry-run) walks"
+    # Everything below the outermost walk is a dry run or the bridge of one.
+    dry_run_children = [flag for flag, depth in calls if depth >= 2]
+    assert dry_run_children, "a dry run's own bridge is a depth-2 walk"
+    assert set(dry_run_children) == {False}
+
+
+def test_scenario_walks_cost_a_linear_number_of_dry_runs(db_session, monkeypatch):
+    user, checking, prop = _two_bonus_years_user(db_session, "c2")
+    calls = _spy_build_forecast(monkeypatch)
+    build_quarters(db_session, user.id, checking.id, 2030, proposal=prop)
+    dry_runs = sum(1 for flag, _ in calls if flag is False)
+    # 8 payouts (2 a year, 2027-2030), one dry run + its bridge each. It was 257 (exponential).
+    assert dry_runs <= 24, f"{dry_runs} dry runs"
+
+
+def test_a_scenario_walk_reuses_the_memo_for_the_same_proposal(db_session, monkeypatch):
+    user, checking, prop = _two_bonus_years_user(db_session, "c3")
+    build_quarters(db_session, user.id, checking.id, 2028, proposal=prop)
+    calls = _spy_build_forecast(monkeypatch)
+    build_quarters(db_session, user.id, checking.id, 2028, proposal=prop)
+    assert sum(1 for flag, _ in calls if flag is False) == 0, "same proposal object: sized once"
+
+
+def test_a_different_proposal_is_sized_afresh(db_session, monkeypatch):
+    user, checking, prop = _two_bonus_years_user(db_session, "c4")
+    other = ScenarioProposal(expenses=(models.PlannedExpense(
+        id=-2, user_id=user.id, name="y", amount=Decimal("4000"),
+        expected_date=date(2027, 6, 20), account_id=checking.id),))
+    first = allocation_transfers(db_session, user, date(2027, 1, 1), date(2027, 12, 31), proposal=prop)
+    second = allocation_transfers(db_session, user, date(2027, 1, 1), date(2027, 12, 31), proposal=other)
+    assert first != second, "a $4,000 scenario expense must change what is kept"
+
+
+# I2: the money staying in checking rises by the need
+
+def test_percent_step_after_keep_shrinks_so_the_low_is_covered(db_session):
+    user, checking, mm, savings = _custom(db_session, "g1", rent="500", steps_fn=lambda c, mm, s: [
+        _step(mm.id, "fixed", Decimal("5000")), _step(c.id, "keep", None, Decimal("1000")),
+        _step(s.id, "percent", Decimal("30"))])
+    result = allocation_transfers(db_session, user, date(2027, 1, 1), date(2027, 12, 31))
+    # 30% of 14,000 = 4,200 would leave 4,800 in checking with or without the
+    # keep step; the low (1,000 + 4,800 - 6,000 = -200) needs 1,200 more.
+    assert _to(result, BONUS_DAY, savings.id) == Decimal("3000.00")
+    assert _low_after(db_session, user, checking) >= cushion_for(user)
+
+
+def test_rest_rounding_coarser_than_the_keep_rounding_still_covers_the_low(db_session):
+    user, checking, mm, savings = _custom(db_session, "g2", rent="300", steps_fn=lambda c, mm, s: [
+        _step(mm.id, "fixed", Decimal("5500")), _step(c.id, "keep", None, Decimal("100")),
+        _step(s.id, "rest", None, Decimal("1000"))])
+    result = allocation_transfers(db_session, user, date(2027, 1, 1), date(2027, 12, 31))
+    # Without the keep step the rest takes 8,000 (500 stays); the low needs 3,100 more.
+    # Holding back 3,100 alone moves the rest to 5,000 (3,500 stays: only +3,000).
+    assert _to(result, BONUS_DAY, savings.id) == Decimal("4000.00")
+    assert _low_after(db_session, user, checking) >= cushion_for(user)
+
+
+def test_a_bonus_too_small_to_cover_the_need_moves_nothing_after_the_keep(db_session):
+    user, checking, mm, savings = _custom(db_session, "g3", rent="800", steps_fn=lambda c, mm, s: [
+        _step(mm.id, "fixed", Decimal("5000")), _step(c.id, "keep", None, Decimal("1000")),
+        _step(s.id, "percent", Decimal("30"))])
+    result = allocation_transfers(db_session, user, date(2027, 1, 1), date(2027, 12, 31))
+    assert _to(result, BONUS_DAY, savings.id) == Decimal("0")
+    assert _to(result, BONUS_DAY, mm.id) == Decimal("5000.00"), "earlier steps are never cut"
+
+
+def test_split_bonus_with_a_need_cuts_later_legs_last_step_first_by_their_rounding():
+    steps = [_step(MM, "fixed", Decimal("5000")), _keep(0), _step(3, "percent", Decimal("20"), Decimal("500")),
+             _step(SAV, "rest", round_to=Decimal("1000"))]
+    # total 14,000: fixed 5,000; no keep: percent 2,800 -> 2,500, rest 6,500 -> 6,000, stays 500.
+    base = split_bonus(Decimal("14000"), steps, None, None)
+    assert base == [(MM, Decimal("5000.00")), (3, Decimal("2500.00")), (SAV, Decimal("6000.00"))]
+    # Reserve 100 (rounds away in the rest step) but a need of 1,200: the rest is cut first, up to its 1,000.
+    cut = split_bonus(Decimal("14000"), steps, None, None, {KEEP_ID: Decimal("100")}, {KEEP_ID: Decimal("1200")})
+    assert cut == [(MM, Decimal("5000.00")), (3, Decimal("2500.00")), (SAV, Decimal("4000.00"))]
+    # stays: 500 -> 2,500 (+2,000) >= 1,200 (the last cut overshoots because the rest rounds to 1,000)
+
+
+def test_split_bonus_without_a_need_is_unchanged():
+    steps = [_step(MM, "fixed", Decimal("5000")), _keep(0), _step(SAV, "rest", round_to=Decimal("1000"))]
+    assert split_bonus(Decimal("14000"), steps, None, None, {KEEP_ID: Decimal("4000")}) == [
+        (MM, Decimal("5000.00")), (SAV, Decimal("5000.00"))]
+
+
+# I3: an honest preview
+
+def test_preview_not_needed_reports_zero_kept_and_the_leftover(db_session):
+    user, checking, mm, savings, _ = _scenario(db_session, "v1", bill="0")
+    p = next_payout_preview(db_session, user, today=date(2027, 1, 10))
+    assert p.keep.reason == "not_needed"
+    assert p.keep.need == Decimal("0") and p.keep.amount == Decimal("0")
+    assert p.keep.leftover == p.stays == Decimal("0.00")
+
+
+def test_preview_covered_reports_need_kept_and_leftover(db_session):
+    user, checking, mm, savings, _ = _scenario(db_session, "v2")
+    p = next_payout_preview(db_session, user, today=date(2027, 1, 10))
+    assert p.keep.reason == "covered"
+    assert p.keep.need == Decimal("3600.00")
+    assert p.keep.amount == Decimal("4000.00")
+    assert p.keep.leftover == Decimal("0.00")
+    assert p.stays == Decimal("4000.00")
+
+
+def test_preview_partial_when_the_bonus_cannot_cover_the_need(db_session):
+    user, checking, mm, savings = _custom(db_session, "v3", rent="800", steps_fn=lambda c, mm, s: [
+        _step(mm.id, "fixed", Decimal("5000")), _step(c.id, "keep", None, Decimal("1000")),
+        _step(s.id, "rest", None, Decimal("1000"))])
+    p = next_payout_preview(db_session, user, today=date(2027, 1, 10))
+    assert p.keep.reason == "partial"
+    assert p.keep.need == Decimal("9600.00")
+    assert p.keep.amount == Decimal("9000.00"), "everything after the fixed step"
+
+
+def test_preview_shortfall_rule_keeps_nothing(db_session):
+    user, checking, mm, savings, _ = _scenario(db_session, "v4")
+    user.bonus_shortfall_account_id = savings.id
+    user.bonus_shortfall_round_to = Decimal("1000")
+    step = db_session.query(models.BonusAllocationStep).filter_by(user_id=user.id, kind="fixed").one()
+    step.value = Decimal("25000")
+    db_session.commit()
+    p = next_payout_preview(db_session, user, today=date(2027, 1, 10))
+    assert p.keep.reason == "shortfall_rule"
+    assert p.keep.amount == Decimal("0")
+
+
+def test_preview_amount_counts_the_leftover_the_rounding_gained(db_session):
+    user, checking, mm, savings = _custom(db_session, "v5", rent="300", steps_fn=lambda c, mm, s: [
+        _step(mm.id, "fixed", Decimal("5500")), _step(c.id, "keep", None, Decimal("100")),
+        _step(s.id, "rest", None, Decimal("1000"))])
+    p = next_payout_preview(db_session, user, today=date(2027, 1, 10))
+    # Kept money = what stays in checking beyond the no-keep split: 4,500 - 500.
+    assert p.keep.reason == "covered" and p.keep.need == Decimal("3100.00")
+    assert p.keep.amount == Decimal("4000.00")
+    assert p.keep.leftover == Decimal("500.00")
+    assert p.stays == Decimal("4500.00")
+
+
+def test_preview_endpoint_returns_need_reason_and_leftover(db_session):
+    user, checking, mm, savings, _ = _scenario(db_session, "v6")
+    db_session.query(models.BonusAllocationStep).filter_by(user_id=user.id).delete()
+    db_session.commit()
+    body = {"steps": [
+        {"account_id": mm.id, "kind": "fixed", "value": "5000"},
+        {"account_id": checking.id, "kind": "keep", "round_to": "1000"},
+        {"account_id": savings.id, "kind": "rest", "round_to": "1000"},
+    ]}
+    data = _client(db_session, user).post("/bonus-plans/allocation/preview", json=body).json()
+    assert data["keep"]["reason"] == "covered"
+    assert Decimal(data["keep"]["need"]) == Decimal("3600.00")
+    assert Decimal(data["keep"]["leftover"]) == Decimal("0.00")
+
+
+# Minor: pin behavior the first wave left unguarded
+
+def test_a_bill_on_the_payout_day_counts_toward_the_low(db_session):
+    user, checking, mm, savings = _custom(db_session, "m1", rent="0", steps_fn=lambda c, mm, s: [
+        _step(mm.id, "fixed", Decimal("5000")), _step(c.id, "keep", None, Decimal("1000")),
+        _step(s.id, "rest", None, Decimal("1000"))])
+    db_session.add(models.RecurringItem(
+        user_id=user.id, account_id=checking.id, name="Roof", amount=Decimal("4000"),
+        type=models.RecurringType.expense, frequency=models.RecurringFrequency.yearly,
+        month_of_year=4, day_of_month=15, start_date=date(2027, 4, 15), end_date=date(2027, 4, 15)))
+    db_session.commit()
+    p = next_payout_preview(db_session, user, today=date(2027, 1, 10))
+    assert p.keep.low_date == BONUS_DAY, "the payout day itself is in the sized range"
+    assert p.keep.low_amount == Decimal("-3000.00")
+
+
+def test_the_memo_key_includes_the_overrides(db_session):
+    user, checking, mm, savings, _ = _scenario(db_session, "m2")
+    rent = db_session.query(models.RecurringItem).filter_by(user_id=user.id, name="Rent").one()
+    window = (date(2027, 1, 1), date(2027, 12, 31))
+    plain = _to(allocation_transfers(db_session, user, *window), BONUS_DAY, savings.id)
+    bigger = _to(allocation_transfers(
+        db_session, user, *window, overrides=[{"recurring_item_id": rent.id, "amount_delta": "100"}]),
+        BONUS_DAY, savings.id)
+    assert plain != bigger, "a scenario override must not reuse the plain reserve"
+    assert _to(allocation_transfers(db_session, user, *window), BONUS_DAY, savings.id) == plain
+
+
+def test_a_flush_without_a_commit_drops_the_memo(db_session):
+    user, checking, mm, savings, _ = _scenario(db_session, "m3")
+    window = (date(2027, 1, 1), date(2027, 12, 31))
+    assert _to(allocation_transfers(db_session, user, *window), BONUS_DAY, savings.id) == Decimal("5000.00")
+    rent = db_session.query(models.RecurringItem).filter_by(user_id=user.id, name="Rent").one()
+    rent.amount = Decimal("100")
+    db_session.flush()
+    assert _to(allocation_transfers(db_session, user, *window), BONUS_DAY, savings.id) == Decimal("7000.00")
+
+
+def test_a_weekend_shifted_next_payout_ends_the_window_the_day_before_the_friday(db_session):
+    user, checking, mm, savings, _ = _scenario(db_session, "m4")
+    # Next payout is Sat Apr 15 2028, paid Fri Apr 14. A bill on the 14th belongs to the next payout's range.
+    db_session.add(models.RecurringItem(
+        user_id=user.id, account_id=checking.id, name="Tax", amount=Decimal("5000"),
+        type=models.RecurringType.expense, frequency=models.RecurringFrequency.yearly,
+        month_of_year=4, day_of_month=14, start_date=date(2028, 4, 14), end_date=date(2028, 4, 14)))
+    db_session.commit()
+    p = next_payout_preview(db_session, user, today=date(2027, 1, 10))
+    assert p.keep.amount == Decimal("4000.00")
+    assert p.keep.low_date == date(2028, 3, 31)
+
+
+def test_two_consecutive_keep_payouts_are_each_sized_to_their_own_range(db_session):
+    user, checking, mm, savings, _ = _scenario(db_session, "m5")
+    _seed_plan(db_session, user, checking, month=10, day=15, fixed_gross="20000", year=2027)
+    result = allocation_transfers(db_session, user, date(2027, 1, 1), date(2027, 12, 31))
+    oct_day = date(2027, 10, 15)
+    # April: rents May-Oct (6 x 300) -> low -800 -> need 1,800 -> keep 2,000.
+    assert _to(result, BONUS_DAY, savings.id) == Decimal("7000.00")
+    # October is sized on a dry run in which April's keep reserves 0 (a dry run
+    # never sizes), so it covers the October-to-April range from a lower start.
+    assert _to(result, oct_day, savings.id) == Decimal("5000.00")
+    assert _low_after(db_session, user, checking, BONUS_DAY, oct_day) >= cushion_for(user)
+    assert _low_after(db_session, user, checking, oct_day, NEXT_BONUS_DAY) >= cushion_for(user)

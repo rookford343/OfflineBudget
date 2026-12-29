@@ -106,7 +106,7 @@ describe("keep steps and the server preview", () => {
       {
         date: "2027-04-15", total: "14000.00",
         legs: [{ account_id: 1, amount: "5000.00" }, { account_id: 2, amount: "4000.00" }],
-        keep: { account_id: 9, amount: "4000.00", low_amount: "-4245.51", low_date: "2027-09-25" },
+        keep: { account_id: 9, amount: "4000.00", need: "3900.00", reason: "covered", leftover: "1000.00", low_amount: "-4245.51", low_date: "2027-09-25" },
         stays: "5000.00",
       },
       names, money, day,
@@ -120,11 +120,65 @@ describe("keep steps and the server preview", () => {
     const text = describePayoutPreview(
       {
         date: "2027-04-15", total: "9000.00", legs: [{ account_id: 1, amount: "9000.00" }],
-        keep: { account_id: 9, amount: "0.00", low_amount: "3500.00", low_date: "2027-09-25" },
+        keep: { account_id: 9, amount: "0.00", need: "0.00", reason: "not_needed", leftover: "0.00", low_amount: "3500.00", low_date: "2027-09-25" },
         stays: "0.00",
       },
       names, money, day,
     );
     expect(text).toBe("$9,000.00 to Money Market, nothing extra is kept, since the low of $3,500.00 on Sep 25, 2027 stays above your cushion.");
+  });
+  test("a partly covered low says what was needed and why it fell short", () => {
+    const text = describePayoutPreview(
+      {
+        date: "2027-04-15", total: "14000.00", legs: [{ account_id: 1, amount: "5000.00" }],
+        keep: { account_id: 9, amount: "9000.00", need: "9600.00", reason: "partial", leftover: "0.00", low_amount: "-8600.00", low_date: "2027-09-25" },
+        stays: "9000.00",
+      },
+      names, money, day,
+    );
+    expect(text).toBe(
+      "$5,000.00 to Money Market, $9,000.00 stays in checking toward the low of \u2212$8,600.00 on Sep 25, 2027, which needs $9,600.00 (the bonus is too small, or the steps before the keep step take the rest).",
+    );
+  });
+
+  test("a partial keep with nothing left to keep says so", () => {
+    const text = describePayoutPreview(
+      {
+        date: "2027-04-15", total: "5000.00", legs: [{ account_id: 1, amount: "5000.00" }],
+        keep: { account_id: 9, amount: "0.00", need: "2000.00", reason: "partial", leftover: "0.00", low_amount: "-1000.00", low_date: "2027-09-25" },
+        stays: "0.00",
+      },
+      names, money, day,
+    );
+    expect(text).toBe(
+      "$5,000.00 to Money Market, nothing can be kept toward the low of \u2212$1,000.00 on Sep 25, 2027, which needs $2,000.00 (the bonus is too small, or the steps before the keep step take it all).",
+    );
+  });
+
+  test("the shortfall rule keeps nothing and says that is why", () => {
+    const text = describePayoutPreview(
+      {
+        date: "2027-04-15", total: "14000.00", legs: [{ account_id: 2, amount: "14000.00" }],
+        keep: { account_id: 9, amount: "0.00", need: "0.00", reason: "shortfall_rule", leftover: "0.00", low_amount: null, low_date: null },
+        stays: "0.00",
+      },
+      names, money, day,
+    );
+    expect(text).toBe(
+      "$14,000.00 to Savings, nothing extra is kept: the bonus is below your fixed steps, so the shortfall rule sends it all to the shortfall account.",
+    );
+  });
+
+  test("the leftover in checking is the server's figure, not arithmetic on the page", () => {
+    const text = describePayoutPreview(
+      {
+        date: "2027-04-15", total: "14000.00", legs: [{ account_id: 1, amount: "5500.00" }, { account_id: 2, amount: "4000.00" }],
+        // stays 4,500 = 4,000 kept + 500 leftover; a deliberately odd leftover proves it is printed as given.
+        keep: { account_id: 9, amount: "4000.00", need: "3100.00", reason: "covered", leftover: "512.00", low_amount: "-2100.00", low_date: "2027-09-25" },
+        stays: "4500.00",
+      },
+      names, money, day,
+    );
+    expect(text).toContain("$512.00 stays in checking.");
   });
 });
