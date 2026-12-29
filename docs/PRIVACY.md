@@ -69,12 +69,19 @@ Amazon sends you. That ZIP also holds delivery photos, PDFs and other files;
 the app never reads those. Whole Foods rows are skipped, and dates are
 converted from UTC to your local time. For each item the database stores the
 order id, order and ship date, product name, ASIN, Amazon department, quantity,
-amount, card last 4, which household member it belongs to, and an item type.
+amount, card last 4, which household member it belongs to, an item type, the
+charge date, and a link to the card or checking transaction it was matched
+to. Refunds store the order id, ASIN, refund amount and refund date, plus a
+link to the matched card credit. Your keyword rules (`amazon_type_rules`) and
+remembered per-product item types (`amazon_asin_types`) are stored too.
 It does **not** store shipping or billing addresses, gift messages or
 recipients, tracking numbers, or serial numbers. Uploads are capped at 50 MB.
 The file is processed on your machine and nothing is sent anywhere. The data
 is context only: it never changes a budget figure. Delete an import in
 Settings → Household → Amazon data, which removes its items and refunds.
+Keyword rules and remembered item types are not removed by deleting an
+import. Keyword rules can be removed on the Amazon tab; remembered item types
+stay until you delete the database.
 
 **Pending card charges:** if you connect a bank, the charges your card issuer
 currently lists as pending (date, merchant, amount). Each sync replaces the

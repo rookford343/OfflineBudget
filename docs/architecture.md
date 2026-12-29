@@ -329,10 +329,10 @@ Matching links a shipment (items of one order shipped the same day) to a synced 
 checking charge:
 
 - One-to-one: each charge matches at most one shipment and vice versa.
-- Amount within $0.01, ship date from -1 to +3 days of the charge's posting.
-- Ties prefer the shipment whose payment-card last 4 equals the charge's card.
-- If no single shipment fits, a subset of 2 to 4 shipments whose amounts sum to the charge is tried.
-- Refunds match credits within -2 to +5 days.
+- Amount within $0.01, and the charge date from -1 to +3 days of the shipment's ship date.
+- Ties prefer the charge whose card last 4 matches the shipment's payment card, then the nearest date.
+- If no single shipment fits, a subset of 2 to 4 shipments whose amounts sum to the charge is tried. The subset is limited to one household member's shipments (same date window) and to the 12 nearest-dated candidates (`MAX_COMBO_CANDIDATES`).
+- Refunds match card credits (amount within $0.01) with the credit date from -2 to +5 days of the refund date.
 
 Uploads go through `BodySizeLimitMiddleware` (`backend/middleware.py`): a pure ASGI cap on
 `POST /api/amazon/preview` (51 MB) and `/api/amazon/confirm` (64 MB), enforced on the declared
