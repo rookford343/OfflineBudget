@@ -338,9 +338,12 @@ class AmazonOrderItem(Base):
     quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     item_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     payment_last4: Mapped[str | None] = mapped_column(String(4))
-    item_category_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("categories.id"))
-    matched_card_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("credit_card_transactions.id"))
-    matched_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("transactions.id"))
+    item_category_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("categories.id", ondelete="SET NULL"))
+    # Context-only links: deleting the charge or category (a bank-sync
+    # removal, a category delete) clears them rather than being blocked.
+    matched_card_txn_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("credit_card_transactions.id", ondelete="SET NULL"))
+    matched_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("transactions.id", ondelete="SET NULL"))
     charge_date: Mapped[date | None] = mapped_column(Date)
     department: Mapped[str | None] = mapped_column(String(64))
 
@@ -360,7 +363,8 @@ class AmazonRefund(Base):
     asin: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # "" when unknown
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)  # positive
     refund_date: Mapped[date] = mapped_column(Date, nullable=False)
-    matched_card_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("credit_card_transactions.id"))
+    matched_card_txn_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("credit_card_transactions.id", ondelete="SET NULL"))
 
 
 class AmazonTypeRule(Base):
@@ -371,7 +375,7 @@ class AmazonTypeRule(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     keyword: Mapped[str] = mapped_column(String(64), nullable=False)
-    category_id: Mapped[int] = mapped_column(Integer, ForeignKey("categories.id"), nullable=False)
+    category_id: Mapped[int] = mapped_column(Integer, ForeignKey("categories.id", ondelete="CASCADE"), nullable=False)
 
 
 class AmazonAsinType(Base):
@@ -382,7 +386,7 @@ class AmazonAsinType(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     asin: Mapped[str] = mapped_column(String(16), nullable=False)
-    category_id: Mapped[int] = mapped_column(Integer, ForeignKey("categories.id"), nullable=False)
+    category_id: Mapped[int] = mapped_column(Integer, ForeignKey("categories.id", ondelete="CASCADE"), nullable=False)
 
 
 # ── Recurring Items ───────────────────────────────────────────────────────────

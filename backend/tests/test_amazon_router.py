@@ -200,7 +200,7 @@ def test_refund_table_rebuilt_from_old_schema():
             )
         """))
         conn.commit()
-    database_module.rebuild_amazon_refunds_if_old(eng)
+    database_module.rebuild_amazon_tables_if_old(eng)
     with eng.connect() as conn:
         cols = {r[1] for r in conn.execute(text("PRAGMA table_info(amazon_refunds)"))}
         assert "line_no" in cols
@@ -210,7 +210,7 @@ def test_refund_table_rebuilt_from_old_schema():
                 "INSERT INTO amazon_refunds (user_id, member_id, import_id, order_id, line_no, asin, amount, refund_date)"
                 " VALUES (1, 1, 1, 'o', :n, '', 4, '2026-12-20')"), {"n": n})
         conn.commit()
-    database_module.rebuild_amazon_refunds_if_old(eng)  # idempotent: new shape untouched
+    database_module.rebuild_amazon_tables_if_old(eng)  # idempotent: new shape untouched
     with eng.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM amazon_refunds")).scalar() == 2
 
@@ -223,6 +223,6 @@ def test_refund_table_with_rows_is_not_dropped():
         conn.execute(text("CREATE TABLE amazon_refunds (id INTEGER PRIMARY KEY, order_id TEXT)"))
         conn.execute(text("INSERT INTO amazon_refunds (order_id) VALUES ('o')"))
         conn.commit()
-    database_module.rebuild_amazon_refunds_if_old(eng)
+    database_module.rebuild_amazon_tables_if_old(eng)
     with eng.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM amazon_refunds")).scalar() == 1

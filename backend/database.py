@@ -1,4 +1,6 @@
-from sqlalchemy import create_engine, event, text
+import logging
+
+from sqlalchemy import create_engine, event, func, select, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from backend.config import settings
 
@@ -108,29 +110,55 @@ def upgrade_categories():
             conn.rollback()
 
 
-def rebuild_amazon_refunds_if_old(engine_=None) -> None:
-    """amazon_refunds first shipped deduping on (asin, refund_date, amount),
-    which merges distinct identical refunds. The table was empty when the
-    constraint changed to (order_id, line_no), so an old-shape EMPTY table is
-    dropped and recreated; one holding rows is never touched."""
-    eng = engine_ or engine
-    with eng.connect() as conn:
-        row = conn.execute(text(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='amazon_refunds'"
-        )).fetchone()
-        if row is None or "line_no" in (row[0] or ""):
-            return
-        if conn.execute(text("SELECT COUNT(*) FROM amazon_refunds")).scalar():
-            return
-        conn.execute(text("DROP TABLE amazon_refunds"))
-        conn.commit()
+# Amazon tables a startup may rebuild, children before parents. None of them
+# is referenced by another table, so dropping one never trips a foreign key.
+AMAZON_REBUILDABLE_TABLES = ("amazon_order_items", "amazon_refunds", "amazon_type_rules", "amazon_asin_types")
+
+
+def _table_is_outdated(conn, table) -> bool:
+    """True when an existing table lacks a column the model has, or its
+    foreign keys' ON DELETE actions differ from the model's. SQLite can't
+    ALTER either, so such a table only changes by being rebuilt."""
+    cols = {r[1] for r in conn.execute(text(f"PRAGMA table_info({table.name})"))}
+    if not cols:
+        return False  # not created yet; create_all makes it in the final shape
+    if {c.name for c in table.columns} - cols:
+        return True
+    actual = {(r[3], r[2], (r[6] or "NO ACTION").upper())
+              for r in conn.execute(text(f"PRAGMA foreign_key_list({table.name})"))}
+    wanted = {(fk.parent.name, fk.column.table.name, (fk.ondelete or "NO ACTION").upper())
+              for fk in table.foreign_keys}
+    return actual != wanted
+
+
+def rebuild_amazon_tables_if_old(engine_=None) -> None:
+    """Bring the Amazon tables to the model's shape when they were created by
+    an earlier version (refunds keyed without line_no, items without
+    department, links without ON DELETE). Only an EMPTY outdated table is
+    dropped and recreated; one holding rows is never touched, only logged."""
     from backend import models
-    models.AmazonRefund.__table__.create(bind=eng, checkfirst=True)
+
+    eng = engine_ or engine
+    rebuilt = []
+    with eng.connect() as conn:
+        for name in AMAZON_REBUILDABLE_TABLES:
+            table = models.Base.metadata.tables[name]
+            if not _table_is_outdated(conn, table):
+                continue
+            if conn.execute(select(func.count()).select_from(table)).scalar():
+                logging.getLogger(__name__).warning(
+                    "%s has rows in an older shape; left as is (not rebuilt)", name)
+                continue
+            table.drop(bind=conn)
+            rebuilt.append(table)
+        conn.commit()
+    if rebuilt:
+        Base.metadata.create_all(bind=eng, tables=rebuilt)
 
 
 def upgrade_schema():
     """Add new columns to existing tables. Ignores errors for already-existing columns."""
-    rebuild_amazon_refunds_if_old(engine)
+    rebuild_amazon_tables_if_old(engine)
     stmts = [
         "ALTER TABLE accounts ADD COLUMN low_balance_threshold NUMERIC(14,2)",
         "ALTER TABLE users ADD COLUMN role VARCHAR(10) DEFAULT 'admin'",
@@ -373,6 +401,8 @@ def upgrade_schema():
         "ALTER TABLE recurring_items ADD COLUMN pending_amount NUMERIC(14,2)",
         "ALTER TABLE recurring_items ADD COLUMN pending_amount_effective_date DATE",
         # Amazon order-history item department (see models.AmazonOrderItem).
+        # Already present once rebuild_amazon_tables_if_old has rebuilt the
+        # table; then this fails as a duplicate column and is skipped.
         "ALTER TABLE amazon_order_items ADD COLUMN department VARCHAR(64)",
     ]
     with engine.connect() as conn:
