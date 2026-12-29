@@ -33,9 +33,9 @@ The Amazon tab under Spending shows what you bought behind each Amazon card char
 1. Sign in to **your own** Amazon account and open Account & Lists, then **Request Your Data**.
 2. Choose **Your Orders**, submit, and confirm the email Amazon sends.
 3. When Amazon emails that your data is ready (a few hours to a few days), download the ZIP (`Your Orders.zip`, up to 50 MB).
-4. Come back to Spending → Amazon, pick whose account it is, and upload the ZIP. The app reads only `Order History.csv` and `Refund Details.csv`; photos and other files in the ZIP are ignored. Review the preview, then confirm.
-5. Repeat for each person. Re-import every month or two; orders already imported are skipped.
+4. Come back to Import → Amazon, pick whose account it is, and upload the ZIP. The app reads only `Order History.csv` and `Refund Details.csv`; photos and other files in the ZIP are ignored. Review the preview, then confirm.
+5. Repeat for each person. Re-import every month or two; orders already imported are skipped, and an item that hadn't shipped yet is updated (or removed, if Amazon's newer file no longer lists it because it was cancelled).
 
-On the Amazon tab you can filter by month, person and item type, and change an item's category (optionally remembering it for similar products). Each Amazon charge on your card is matched to the shipment that explains it; unmatched shipments are shown as such.
+On the Amazon tab you can filter by month, person and item type, and change an item's type. A change is always remembered for that product (its ASIN): its other purchases, and future imports of it, get the same type. Each Amazon charge on your card is matched to the shipment that explains it; unmatched shipments are shown as such.
 
 To change which person an import belongs to, re-run the matching, or delete an import, go to Settings → Household → **Amazon data**. Deleting asks for an inline confirmation and removes that import's items.

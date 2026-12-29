@@ -319,19 +319,35 @@ Three tests keep the layer from eroding; all run in the normal suite.
 ## Amazon order history (context only)
 
 Amazon order data is **never an input to money calculations**. No headline figure
-(Safety Margin, Left to Spend, forecast, budgets) reads it. The one summation over it,
-`services/amazon/summary.py:_coverage`, is in the `calc_guard` allowlist as "Amazon context only".
+(Safety Margin, Left to Spend, forecast, budgets) reads it. The sums in
+`services/amazon/summary.py` (month, person and type totals, and the coverage figure in
+`_coverage`, which is in the `calc_guard` allowlist as "Amazon context only") are for the
+Amazon tab only.
 
 Tables: `amazon_imports` (one row per upload), `amazon_order_items`, `amazon_refunds`,
 `amazon_type_rules` (keyword to category) and `amazon_asin_types` (remembered item types).
+Their links never block a delete: removing a matched card/checking transaction or a category
+clears the item's/refund's link (`ON DELETE SET NULL`), and a deleted category takes its keyword
+rules and remembered types with it (`CASCADE`). SQLite can't alter a foreign key, so startup
+(`database.rebuild_amazon_tables_if_old`) rebuilds an Amazon table still in an older shape only
+when it is empty; one holding rows is left as is.
 
-Matching links a shipment (items of one order shipped the same day) to a synced card or
-checking charge:
+Dedupe keys: items `(user, member, order_id, line_no)` and refunds `(user, member, order_id,
+line_no)`, where `line_no` is the row's position among all of that order's rows in the file,
+counted before cancelled/pending/Whole Foods rows are dropped, so a row changing status between
+exports never renumbers the others. On re-import an unshipped item is updated in place, and an
+earlier unshipped line the new file's copy of the order no longer lists (cancelled) is deleted.
+A refund (real ones carry no ASIN) is typed like its order's items when they all share one type,
+else Uncategorized.
 
-- One-to-one: each charge matches at most one shipment and vice versa.
+Matching links a shipment (items of one order shipped the same day) to any card or
+checking transaction whose text reads as Amazon retail (`match.is_amazon_retail`: Whole Foods,
+Prime Video, Kindle, Audible and Amazon Store Card payments are excluded). A charge is used once:
+
+- Pass 1, one-to-one: each shipment takes at most one charge.
 - Amount within $0.01, and the charge date from -1 to +3 days of the shipment's ship date.
 - Ties prefer the charge whose card last 4 matches the shipment's payment card, then the nearest date.
-- If no single shipment fits, a subset of 2 to 4 shipments whose amounts sum to the charge is tried. The subset is limited to one household member's shipments (same date window) and to the 12 nearest-dated candidates (`MAX_COMBO_CANDIDATES`).
+- Pass 2: a charge left unused may cover 2 to 4 still-unmatched shipments whose amounts sum exactly to it. The subset is limited to one household member's shipments (same date window) and to the 12 nearest-dated candidates (`MAX_COMBO_CANDIDATES`).
 - Refunds match card credits (amount within $0.01) with the credit date from -2 to +5 days of the refund date.
 
 Uploads go through `BodySizeLimitMiddleware` (`backend/middleware.py`): a pure ASGI cap on

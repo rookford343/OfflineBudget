@@ -65,8 +65,11 @@ the local database and never leaves the machine.
 
 **Amazon order history:** if you import your Amazon data, the app opens only
 `Order History.csv` and `Refund Details.csv` from the "Your Orders.zip" file
-Amazon sends you. That ZIP also holds delivery photos, PDFs and other files;
-the app never reads those. Whole Foods rows are skipped, and dates are
+Amazon sends you (or, in older exports, the `Retail.OrderHistory*`,
+`Retail.CustomerReturns*` and `Retail.OrdersReturned*` CSVs). That ZIP also
+holds delivery photos, PDFs and other files; the app never reads those. While
+an upload over 1 MB is being received, the web framework briefly writes it to
+a temporary file; it is then read into memory, parsed there, and discarded. Whole Foods rows are skipped, and dates are
 converted from UTC to your local time. For each item the database stores the
 order id, order and ship date, product name, ASIN, Amazon department, quantity,
 amount, card last 4, which household member it belongs to, an item type, the
