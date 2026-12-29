@@ -13,6 +13,7 @@ import { ChevronDown, ChevronRight, HelpCircle, Pencil, X } from "lucide-react";
 import HelpPanel from "../components/HelpPanel";
 import { sortCategoryList, byName } from "../lib/selectOptions";
 import { drillIds } from "../lib/stackDrill";
+import AmazonTab from "./spending/AmazonTab";
 
 function isDarkMode(): boolean {
   return document.documentElement.classList.contains("dark");
@@ -56,7 +57,7 @@ function formatAxisDollars(v: number): string {
 
 export default function Spending() {
   const [showHelp, setShowHelp] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "trends" | "merchants" | "flow">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "trends" | "merchants" | "flow" | "amazon">("overview");
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const qc = useQueryClient();
@@ -484,7 +485,7 @@ export default function Spending() {
 
       {/* Tab switcher */}
       <div className="flex gap-1 border-b border-gray-200 dark:border-gray-700">
-        {(["overview", "trends", "merchants", "flow"] as const).map((tab) => (
+        {(["overview", "trends", "merchants", "flow", "amazon"] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -1035,6 +1036,8 @@ export default function Spending() {
           })()}
         </div>
       )}
+
+      {activeTab === "amazon" && <AmazonTab start={start} end={end} ct={ct} />}
 
       {activeTab === "flow" && (
         <div className="space-y-4">

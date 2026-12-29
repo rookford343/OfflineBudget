@@ -1,0 +1,61 @@
+import { describe, expect, test } from "bun:test";
+import { stackRows, type AmazonSummary } from "./amazonSummary";
+
+const summary: AmazonSummary = {
+  months: [
+    {
+      month: "2026-10", total: "30.00", refunds: "0.00",
+      by_member: [{ member_id: 1, name: "Ann", total: "20.00" }, { member_id: 2, name: "Bo", total: "10.00" }],
+      by_type: [{ category_id: 5, name: "Pets", color: "#112233", total: "25.00" }, { category_id: null, name: "Untyped", color: null, total: "5.00" }],
+    },
+    { month: "2026-11", total: "-4.00", refunds: "4.00", by_member: [], by_type: [] },
+    {
+      month: "2026-12", total: "8.00", refunds: "0.00",
+      by_member: [{ member_id: 2, name: "Bo", total: "8.00" }],
+      by_type: [{ category_id: 7, name: "Books", color: null, total: "8.00" }],
+    },
+  ],
+  members: [
+    { member_id: 1, name: "Ann", total: "20.00", monthly_average: null, last_import_date: null },
+    { member_id: 2, name: "Bo", total: "18.00", monthly_average: "9.00", last_import_date: "2026-12-01" },
+  ],
+  coverage: { amazon_charges_total: "0", explained_total: "0", percent: "0", unmatched: [] },
+};
+
+describe("stackRows", () => {
+  test("by person: one key per member, in member order, with distinct colors", () => {
+    const { rows, keys } = stackRows(summary, "member");
+    expect(keys.map((k) => k.label)).toEqual(["Ann", "Bo"]);
+    expect(new Set(keys.map((k) => k.color)).size).toBe(2);
+    expect(rows[0]).toMatchObject({ month: "2026-10", [keys[0].key]: 20, [keys[1].key]: 10 });
+    expect(rows[2][keys[0].key]).toBe(0);
+  });
+
+  test("by type: union of types across months, untyped keyed separately", () => {
+    const { rows, keys } = stackRows(summary, "type");
+    expect(keys.map((k) => k.label)).toEqual(["Pets", "Untyped", "Books"]);
+    expect(keys[0].color).toBe("#112233");
+    expect(rows[0][keys[1].key]).toBe(5);
+    expect(rows[2][keys[2].key]).toBe(8);
+    expect(rows[2][keys[0].key]).toBe(0);
+  });
+
+  test("a refunds-only month yields zeros for every key in both modes", () => {
+    for (const mode of ["member", "type"] as const) {
+      const { rows, keys } = stackRows(summary, mode);
+      for (const k of keys) expect(rows[1][k.key]).toBe(0);
+      expect(rows[1].month).toBe("2026-11");
+    }
+  });
+
+  test("keys are identical for every row", () => {
+    const { rows, keys } = stackRows(summary, "type");
+    for (const r of rows) expect(Object.keys(r).filter((k) => k !== "month").sort()).toEqual(keys.map((k) => k.key).sort());
+  });
+
+  test("empty summary yields no rows or keys", () => {
+    const { rows, keys } = stackRows({ ...summary, months: [], members: [] }, "member");
+    expect(rows).toEqual([]);
+    expect(keys).toEqual([]);
+  });
+});

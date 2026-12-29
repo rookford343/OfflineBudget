@@ -1,0 +1,226 @@
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { amazonApi, categoriesApi } from "../../api";
+import { fmt, fmtDate } from "../../lib/utils";
+import { maskMoneyText } from "../../lib/maskMoney";
+import { sortCategoryList } from "../../lib/selectOptions";
+import { stackRows, AMAZON_PALETTE, type AmazonSummary } from "../../lib/amazonSummary";
+import { useBalancesHidden } from "../../store/balanceVisibility";
+
+interface Props {
+  start: string;
+  end: string;
+  ct: { grid: string; tick: string; tooltip: string; tooltipBorder: string; tooltipText: string };
+}
+
+export default function AmazonTab({ start, end, ct }: Props) {
+  const qc = useQueryClient();
+  const hidden = useBalancesHidden();
+  const money = (v: string | number) => maskMoneyText(hidden, fmt(v));
+
+  const [mode, setMode] = useState<"member" | "type">("member");
+  const [month, setMonth] = useState<string | null>(null);
+  const [personFilter, setPersonFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [showUnmatched, setShowUnmatched] = useState(false);
+  const [keyword, setKeyword] = useState("");
+  const [ruleCat, setRuleCat] = useState("");
+
+  const { data: summary, isLoading } = useQuery<AmazonSummary>({
+    queryKey: ["amazon-summary", start, end],
+    queryFn: () => amazonApi.summary(start, end),
+    enabled: !!start && !!end,
+  });
+  const { data: categories = [] } = useQuery<any[]>({ queryKey: ["categories"], queryFn: categoriesApi.list });
+  const catOptions = useMemo(() => sortCategoryList(categories), [categories]);
+  const { data: rules = [] } = useQuery<any[]>({ queryKey: ["amazon-rules"], queryFn: amazonApi.rules });
+  const { data: items = [] } = useQuery<any[]>({
+    queryKey: ["amazon-items", month, personFilter, typeFilter],
+    queryFn: () =>
+      amazonApi.items({
+        month: month!,
+        ...(personFilter ? { member_id: Number(personFilter) } : {}),
+        ...(typeFilter ? { category_id: Number(typeFilter) } : {}),
+      }),
+    enabled: !!month,
+  });
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["amazon-summary"] });
+    qc.invalidateQueries({ queryKey: ["amazon-items"] });
+  };
+  const setType = useMutation({
+    mutationFn: (v: { id: number; categoryId: number | null }) => amazonApi.setItemType(v.id, v.categoryId, true),
+    onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ["amazon-rules"] }); },
+  });
+  const addRule = useMutation({
+    mutationFn: () => amazonApi.addRule({ keyword: keyword.trim(), category_id: Number(ruleCat) }),
+    onSuccess: () => { setKeyword(""); setRuleCat(""); qc.invalidateQueries({ queryKey: ["amazon-rules"] }); },
+  });
+  const removeRule = useMutation({
+    mutationFn: (id: number) => amazonApi.removeRule(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["amazon-rules"] }),
+  });
+
+  const { rows, keys } = useMemo(
+    () => (summary ? stackRows(summary, mode) : { rows: [], keys: [] }),
+    [summary, mode],
+  );
+  const catName = (id: number) => categories.find((c) => c.id === id)?.name ?? `#${id}`;
+
+  if (isLoading) return <div className="card text-center py-8 text-gray-400 text-sm">Loading…</div>;
+  if (!summary || (summary.members.length === 0 && summary.months.length === 0)) {
+    return (
+      <div className="card text-center py-8 text-sm text-gray-500 dark:text-gray-400">
+        No Amazon orders imported yet.{" "}
+        <Link to="/import" className="text-indigo-600 dark:text-indigo-300 underline">Import → Amazon</Link>
+      </div>
+    );
+  }
+  const cov = summary.coverage;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-1" role="group" aria-label="Group bars by">
+        {([["member", "By person"], ["type", "By item type"]] as const).map(([m, label]) => (
+          <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
+            className={`px-3 py-1 max-lg:min-h-[44px] text-xs rounded-md ${mode === m ? "bg-indigo-600 text-white" : "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="card">
+        <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Click a month to see its items. Refunds are netted into each month.</p>
+        <ResponsiveContainer width="100%" height={260}>
+          <BarChart data={rows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+            onClick={(s: any) => { const m = s?.activeLabel; if (m) setMonth((cur) => (cur === m ? null : m)); }}>
+            <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} />
+            <XAxis dataKey="month" tick={{ fontSize: 10, fill: ct.tick }} axisLine={{ stroke: ct.grid }} tickLine={false} />
+            <YAxis tickFormatter={(v: number) => (hidden ? "" : `$${Math.round(v)}`)} tick={{ fontSize: 11, fill: ct.tick }} axisLine={false} tickLine={false} />
+            <Tooltip
+              formatter={(v: any, name: any) => [money(v), name]}
+              contentStyle={{ background: ct.tooltip, border: `1px solid ${ct.tooltipBorder}`, color: ct.tooltipText }} />
+            <Legend formatter={(v) => <span style={{ color: ct.tick }} className="text-sm">{v}</span>} />
+            {keys.map((k) => (
+              <Bar key={k.key} dataKey={k.key} name={k.label} stackId="a" fill={k.color} cursor="pointer" />
+            ))}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {summary.members.map((m, i) => (
+          <div key={m.member_id} className="card">
+            <p className="text-sm font-medium flex items-center gap-2">
+              <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: AMAZON_PALETTE[i % AMAZON_PALETTE.length] }} />
+              {m.name}
+            </p>
+            <p className="text-2xl font-bold tabular-nums">{money(m.total)}</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {m.monthly_average != null ? `${money(m.monthly_average)} avg / mo` : "No full month yet"}
+            </p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {m.last_import_date ? `Last import: ${fmtDate(m.last_import_date)}` : (
+                <>No import yet — see <Link to="/import" className="underline">Import → Amazon</Link></>
+              )}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      <div className="card text-sm">
+        <p>
+          {maskMoneyText(hidden, `Imported orders explain ${fmt(cov.explained_total)} of ${fmt(cov.amazon_charges_total)} in Amazon charges (${cov.percent}%).`)}
+        </p>
+        {cov.unmatched.length > 0 && (
+          <>
+            <button type="button" className="mt-2 flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-300 max-lg:min-h-[44px]"
+              onClick={() => setShowUnmatched((v) => !v)} aria-expanded={showUnmatched}>
+              {showUnmatched ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              {cov.unmatched.length} unmatched charge{cov.unmatched.length === 1 ? "" : "s"}
+            </button>
+            {showUnmatched && (
+              <ul className="mt-2 divide-y divide-gray-100 dark:divide-gray-700">
+                {cov.unmatched.map((u) => (
+                  <li key={`${u.kind}-${u.id}`} className="flex justify-between gap-3 py-1 text-xs">
+                    <span className="min-w-0 truncate">{fmtDate(u.date)} · {u.description}</span>
+                    <span className="tabular-nums shrink-0">{money(u.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+
+      {month && (
+        <div className="card">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <h3 className="font-semibold text-sm mr-auto">Items in {month}</h3>
+            <select className="input w-auto" aria-label="Filter by person" value={personFilter} onChange={(e) => setPersonFilter(e.target.value)}>
+              <option value="">All people</option>
+              {summary.members.map((m) => <option key={m.member_id} value={m.member_id}>{m.name}</option>)}
+            </select>
+            <select className="input w-auto" aria-label="Filter by item type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+              <option value="">All item types</option>
+              {catOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <button type="button" aria-label="Close item list" onClick={() => setMonth(null)} className="p-1 max-lg:min-h-[44px]"><X size={16} /></button>
+          </div>
+          {items.length === 0 ? (
+            <p className="text-sm text-gray-400">No items match.</p>
+          ) : (
+            <ul className="divide-y divide-gray-100 dark:divide-gray-700">
+              {items.map((it) => (
+                <li key={it.id} className="py-2 flex flex-wrap items-center gap-2 text-sm">
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="truncate">{it.product_name}{it.quantity > 1 ? ` ×${it.quantity}` : ""}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">{it.member_name} · {fmtDate(it.order_date)}</p>
+                  </div>
+                  <select className="input w-auto max-w-[11rem]" aria-label={`Item type for ${it.product_name}`}
+                    value={it.category_id ?? ""} disabled={setType.isPending}
+                    onChange={(e) => setType.mutate({ id: it.id, categoryId: e.target.value ? Number(e.target.value) : null })}>
+                    <option value="">Untyped</option>
+                    {catOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                  <span className="tabular-nums font-medium w-20 text-right">{money(it.item_total)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {setType.isError && <p className="text-xs text-red-600 mt-2" role="alert">Could not change the item type.</p>}
+        </div>
+      )}
+
+      <div className="card">
+        <h3 className="font-semibold text-sm mb-2">Item type rules</h3>
+        <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Changing an item's type remembers its wording as a rule for future imports.</p>
+        {rules.length === 0 ? (
+          <p className="text-sm text-gray-400 mb-2">No rules yet.</p>
+        ) : (
+          <ul className="divide-y divide-gray-100 dark:divide-gray-700 mb-3">
+            {rules.map((r) => (
+              <li key={r.id} className="flex items-center gap-2 py-1 text-sm">
+                <span className="min-w-0 flex-1 truncate">“{r.keyword}” → {catName(r.category_id)}</span>
+                <button type="button" aria-label={`Remove rule ${r.keyword}`} className="p-1 max-lg:min-h-[44px]" onClick={() => removeRule.mutate(r.id)}><X size={14} /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (keyword.trim() && ruleCat) addRule.mutate(); }}>
+          <input className="input w-auto flex-1 basis-40" placeholder="Keyword" aria-label="Rule keyword" maxLength={64} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+          <select className="input w-auto" aria-label="Rule item type" value={ruleCat} onChange={(e) => setRuleCat(e.target.value)}>
+            <option value="">Item type…</option>
+            {catOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <button type="submit" className="btn-primary max-lg:min-h-[44px]" disabled={!keyword.trim() || !ruleCat || addRule.isPending}>Add rule</button>
+        </form>
+        {addRule.isError && <p className="text-xs text-red-600 mt-2" role="alert">Could not add the rule.</p>}
+      </div>
+    </div>
+  );
+}

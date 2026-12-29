@@ -1,0 +1,60 @@
+/** Shapes of GET /amazon/summary and the chart-row builder for the Spending → Amazon tab. */
+
+export interface AmazonSummary {
+  months: {
+    month: string;
+    total: string;
+    refunds: string;
+    by_member: { member_id: number; name: string; total: string }[];
+    by_type: { category_id: number | null; name: string; color: string | null; total: string }[];
+  }[];
+  members: {
+    member_id: number;
+    name: string;
+    total: string;
+    monthly_average: string | null;
+    last_import_date: string | null;
+  }[];
+  coverage: {
+    amazon_charges_total: string;
+    explained_total: string;
+    percent: string;
+    unmatched: { kind: "card" | "checking"; id: number; date: string; amount: string; description: string }[];
+  };
+}
+
+export interface StackKey { key: string; label: string; color: string }
+export type StackRow = { month: string } & Record<string, number | string>;
+
+/** Fixed palette; member colors follow member order. */
+export const AMAZON_PALETTE = ["#6366f1", "#f59e0b", "#10b981", "#ef4444", "#06b6d4", "#a855f7", "#84cc16", "#ec4899"];
+
+/**
+ * Recharts rows `{month, [key]: number}` plus the stack keys. Every row carries every key
+ * (0 when absent), so keys stay stable across months. Numbers only feed bar heights.
+ */
+export function stackRows(summary: AmazonSummary, mode: "member" | "type"): { rows: StackRow[]; keys: StackKey[] } {
+  const keys: StackKey[] = [];
+  const seen = new Set<string>();
+  const add = (key: string, label: string, color: string | null) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    keys.push({ key, label, color: color ?? AMAZON_PALETTE[keys.length % AMAZON_PALETTE.length] });
+  };
+
+  if (mode === "member") {
+    for (const m of summary.members) add(`m${m.member_id}`, m.name, null);
+    for (const mo of summary.months) for (const m of mo.by_member) add(`m${m.member_id}`, m.name, null);
+  } else {
+    for (const mo of summary.months) for (const t of mo.by_type) add(`t${t.category_id ?? "none"}`, t.name, t.color);
+  }
+
+  const rows = summary.months.map((mo) => {
+    const row: StackRow = { month: mo.month };
+    for (const k of keys) row[k.key] = 0;
+    if (mode === "member") for (const m of mo.by_member) row[`m${m.member_id}`] = Number(m.total);
+    else for (const t of mo.by_type) row[`t${t.category_id ?? "none"}`] = Number(t.total);
+    return row;
+  });
+  return { rows, keys };
+}
