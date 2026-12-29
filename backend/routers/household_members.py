@@ -62,6 +62,14 @@ def delete_household_member(
     user: models.User = Depends(get_current_user),
 ):
     member = _get_or_404(db, user.id, member_id)
+    if db.query(models.AmazonImport).filter(
+        models.AmazonImport.member_id == member.id,
+        models.AmazonImport.user_id == user.id,
+    ).first():
+        raise HTTPException(
+            status_code=409,
+            detail="Delete this person's Amazon imports first (Settings → Amazon data).",
+        )
     # Scoped to this user AND to active items only: a cross-user reference
     # should no longer be creatable (recurring.py validates owner_id against
     # the caller's own household members on create/update), but this count

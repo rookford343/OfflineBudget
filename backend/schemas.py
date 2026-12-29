@@ -3152,3 +3152,107 @@ class HistoryStatementOut(BaseModel):
     period_since: Optional[datetime]
     days: list[HistoryStatementDay]
     has_more: bool
+
+
+# ── Amazon order history ─────────────────────────────────────────────────────
+
+class AmazonItemIn(BaseModel):
+    order_id: str = Field(min_length=1, max_length=64)
+    line_no: int = Field(ge=0)
+    order_date: date
+    ship_date: Optional[date] = None
+    asin: Optional[str] = Field(default=None, max_length=32)
+    product_name: str
+    quantity: int = Field(ge=0, le=100000)
+    item_total: Decimal = Field(ge=Decimal("-1000000000"), le=Decimal("1000000000"))
+    payment_last4: Optional[str] = Field(default=None, max_length=4)
+    department: Optional[str] = Field(default=None, max_length=64)
+
+    @field_validator("product_name")
+    @classmethod
+    def _cap_name(cls, v: str) -> str:
+        return v[:512]
+
+
+class AmazonRefundIn(BaseModel):
+    order_id: str = Field(min_length=1, max_length=64)
+    # Index within the order in file order; assigned by the server.
+    line_no: int = Field(default=0, ge=0)
+    asin: Optional[str] = Field(default=None, max_length=32)
+    amount: Decimal = Field(ge=Decimal("-1000000000"), le=Decimal("1000000000"))
+    refund_date: date
+
+
+class AmazonPreviewStats(BaseModel):
+    orders: int
+    items: int
+    refunds: int
+    new_items: int
+    existing_items: int
+    first_date: Optional[date] = None
+    last_date: Optional[date] = None
+    total: Decimal
+
+
+class AmazonPreviewOut(BaseModel):
+    file_kind: str
+    items: list[AmazonItemIn]
+    refunds: list[AmazonRefundIn]
+    stats: AmazonPreviewStats
+
+
+class AmazonConfirmIn(BaseModel):
+    member_id: int
+    since: Optional[date] = None
+    file_kind: Literal["zip", "csv"] = "csv"
+    items: list[AmazonItemIn] = Field(max_length=200000)
+    refunds: list[AmazonRefundIn] = Field(default_factory=list, max_length=200000)
+
+
+class AmazonImportOut(BaseModel):
+    id: int
+    member_id: int
+    member_name: str
+    imported_at: datetime
+    rows_added: int
+    rows_updated: int
+    rows_skipped: int
+    matched_shipments: int
+    unmatched_shipments: int
+
+
+class AmazonImportReassign(BaseModel):
+    member_id: int
+
+
+class AmazonItemTypeIn(BaseModel):
+    category_id: Optional[int] = None
+    remember: bool = True
+
+
+class AmazonItemTypeOut(BaseModel):
+    changed: int
+
+
+class AmazonRuleIn(BaseModel):
+    keyword: str = Field(max_length=64)
+    category_id: int
+
+    @field_validator("keyword")
+    @classmethod
+    def _clean_keyword(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not v:
+            raise ValueError("keyword can't be empty")
+        return v
+
+
+class AmazonRuleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    keyword: str
+    category_id: int
+
+
+class AmazonLastImportOut(BaseModel):
+    order_date: Optional[date] = None

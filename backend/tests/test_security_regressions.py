@@ -1709,3 +1709,101 @@ def test_amazon_missing_tz_database_is_a_parse_error_not_an_import_error(monkeyp
             amazon_parse.parse_export(content, "x.csv")
     finally:
         amazon_parse._local_tz.cache_clear()
+
+
+def _amazon_client(db_session, user):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.dependencies import get_current_user
+    from backend.routers import amazon as amazon_router
+
+    app = FastAPI()
+    app.include_router(amazon_router.router)
+    app.dependency_overrides[amazon_router.get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: user
+    return TestClient(app)
+
+
+def test_amazon_foreign_member_import_item_rule_ids_404(db_session):
+    """Another user's member/import/item/rule/category ids are 404 on every
+    Amazon endpoint, and nothing of theirs is changed."""
+    from datetime import date
+    from decimal import Decimal
+
+    from backend import models
+
+    owner = models.User(username="az-owner", hashed_password="x", display_name="O")
+    other = models.User(username="az-other", hashed_password="x", display_name="X")
+    db_session.add_all([owner, other])
+    db_session.flush()
+    m_owner = models.HouseholdMember(user_id=owner.id, name="Own")
+    m_other = models.HouseholdMember(user_id=other.id, name="Theirs")
+    cat_owner = models.Category(user_id=owner.id, name="C1", type=models.CategoryType.expense)
+    cat_other = models.Category(user_id=other.id, name="C2", type=models.CategoryType.expense)
+    db_session.add_all([m_owner, m_other, cat_owner, cat_other])
+    db_session.flush()
+    imp = models.AmazonImport(user_id=other.id, member_id=m_other.id, file_kind="csv")
+    db_session.add(imp)
+    db_session.flush()
+    item = models.AmazonOrderItem(
+        user_id=other.id, member_id=m_other.id, import_id=imp.id, order_id="o1", line_no=0,
+        order_date=date(2026, 1, 1), product_name="Thing", quantity=1, item_total=Decimal("1.00"),
+    )
+    rule = models.AmazonTypeRule(user_id=other.id, keyword="thing", category_id=cat_other.id)
+    db_session.add_all([item, rule])
+    db_session.commit()
+
+    c = _amazon_client(db_session, owner)
+    body = {"member_id": m_other.id, "items": [], "refunds": []}
+    assert c.post("/amazon/confirm", json=body).status_code == 404
+    files = {"file": ("o.csv", b"Order ID,Order Date,Product Name,Quantity,Total Owed\n", "text/csv")}
+    assert c.post("/amazon/preview", data={"member_id": m_other.id}, files=files).status_code == 404
+    assert c.get(f"/amazon/last-import?member_id={m_other.id}").status_code == 404
+    assert c.patch(f"/amazon/imports/{imp.id}", json={"member_id": m_owner.id}).status_code == 404
+    assert c.delete(f"/amazon/imports/{imp.id}").status_code == 404
+    assert c.patch(f"/amazon/items/{item.id}", json={"category_id": cat_owner.id}).status_code == 404
+    assert c.delete(f"/amazon/rules/{rule.id}").status_code == 404
+    assert c.post("/amazon/rules", json={"keyword": "x", "category_id": cat_other.id}).status_code == 404
+    # own import, foreign target member / foreign category
+    own_imp = models.AmazonImport(user_id=owner.id, member_id=m_owner.id, file_kind="csv")
+    db_session.add(own_imp)
+    db_session.flush()
+    own_item = models.AmazonOrderItem(
+        user_id=owner.id, member_id=m_owner.id, import_id=own_imp.id, order_id="o2",
+        line_no=0, order_date=date(2026, 1, 1), product_name="Mine", quantity=1, item_total=Decimal("1.00"),
+    )
+    db_session.add(own_item)
+    db_session.commit()
+    assert c.patch(f"/amazon/imports/{own_imp.id}", json={"member_id": m_other.id}).status_code == 404
+    assert c.patch(f"/amazon/items/{own_item.id}", json={"category_id": cat_other.id}).status_code == 404
+    assert [j["id"] for j in c.get("/amazon/imports").json()] == [own_imp.id]
+    assert c.get("/amazon/rules").json() == []
+    db_session.refresh(item)
+    assert item.member_id == m_other.id and item.item_category_id is None
+    assert db_session.get(models.AmazonImport, imp.id) is not None
+
+
+def test_amazon_upload_size_cap(db_session, test_user):
+    from backend import models
+
+    m = models.HouseholdMember(user_id=test_user.id, name="Pat")
+    db_session.add(m)
+    db_session.commit()
+    c = _amazon_client(db_session, test_user)
+    big = b"x" * (51 * 1024 * 1024)
+    r = c.post("/amazon/preview", data={"member_id": m.id}, files={"file": ("o.csv", big, "text/csv")})
+    assert r.status_code == 413
+
+
+def test_amazon_preview_error_does_not_echo_paths(db_session, test_user):
+    from backend import models
+
+    m = models.HouseholdMember(user_id=test_user.id, name="Pat")
+    db_session.add(m)
+    db_session.commit()
+    c = _amazon_client(db_session, test_user)
+    name = "/Users/someone/secret/dir/orders.csv"
+    r = c.post("/amazon/preview", data={"member_id": m.id}, files={"file": (name, b"not,a,real\nexport\n", "text/csv")})
+    assert r.status_code == 422
+    assert "secret" not in r.text and "/Users" not in r.text and "orders.csv" not in r.text

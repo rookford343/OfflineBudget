@@ -1,0 +1,336 @@
+"""Amazon order-history import: context for card/checking charges only.
+Nothing here touches budgets, forecasts or any transaction row."""
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from backend import models, schemas
+from backend.dependencies import get_current_user, get_db
+from backend.routers._shared import owned_or_404
+from backend.services.amazon.match import _build_shipments, rematch
+from backend.services.amazon.parse import AmazonParseError, parse_export
+from backend.services.amazon.types import assign_types, seed_default_rules, set_item_type
+
+router = APIRouter(prefix="/amazon", tags=["amazon"])
+
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+SINCE_OVERLAP_DAYS = 30
+
+
+async def _read_bounded(file: UploadFile) -> bytes:
+    """Read the upload in chunks, refusing past the cap without buffering it all."""
+    buf = bytearray()
+    while chunk := await file.read(1024 * 1024):
+        buf += chunk
+        if len(buf) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="File is too large (50 MB max)")
+    return bytes(buf)
+
+
+def _member_or_404(db: Session, user_id: int, member_id: int) -> models.HouseholdMember:
+    return owned_or_404(db, models.HouseholdMember, member_id, user_id, "Household member not found")
+
+
+def _numbered_refunds(refunds: list[schemas.AmazonRefundIn]) -> list[schemas.AmazonRefundIn]:
+    """line_no = position of the refund within its order, in file order."""
+    seen: dict[str, int] = {}
+    out = []
+    for r in refunds:
+        n = seen.get(r.order_id, 0)
+        seen[r.order_id] = n + 1
+        out.append(r.model_copy(update={"line_no": n}))
+    return out
+
+
+@router.post("/preview", response_model=schemas.AmazonPreviewOut)
+async def preview_amazon(
+    file: UploadFile = File(...),
+    member_id: int = Form(...),
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    _member_or_404(db, user.id, member_id)
+    content = await _read_bounded(file)
+    try:
+        parsed_items, parsed_refunds, meta = parse_export(content, file.filename or "")
+    except AmazonParseError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    items = [
+        schemas.AmazonItemIn(
+            order_id=p.order_id, line_no=p.line_no, order_date=p.order_date, ship_date=p.ship_date,
+            asin=p.asin, product_name=p.product_name, quantity=p.quantity, item_total=p.item_total,
+            payment_last4=p.payment_last4, department=p.department,
+        )
+        for p in parsed_items
+    ]
+    refunds = _numbered_refunds([
+        schemas.AmazonRefundIn(order_id=p.order_id, asin=p.asin, amount=p.amount, refund_date=p.refund_date)
+        for p in parsed_refunds
+    ])
+    existing = {
+        (o, n)
+        for o, n in db.query(models.AmazonOrderItem.order_id, models.AmazonOrderItem.line_no).filter(
+            models.AmazonOrderItem.user_id == user.id, models.AmazonOrderItem.member_id == member_id,
+        )
+    }
+    existing_items = sum(1 for i in items if (i.order_id, i.line_no) in existing)
+    dates = [i.order_date for i in items]
+    return schemas.AmazonPreviewOut(
+        file_kind=meta.file_kind,
+        items=items,
+        refunds=refunds,
+        stats=schemas.AmazonPreviewStats(
+            orders=len({i.order_id for i in items}),
+            items=len(items),
+            refunds=len(refunds),
+            new_items=len(items) - existing_items,
+            existing_items=existing_items,
+            first_date=min(dates) if dates else None,
+            last_date=max(dates) if dates else None,
+            total=sum((i.item_total for i in items), Decimal(0)),
+        ),
+    )
+
+
+def _import_out(imp: models.AmazonImport, member_name: str, items: list[models.AmazonOrderItem]) -> schemas.AmazonImportOut:
+    ships = _build_shipments(items)
+    matched = sum(1 for s in ships if any(i.matched_card_txn_id or i.matched_txn_id for i in s.items))
+    return schemas.AmazonImportOut(
+        id=imp.id, member_id=imp.member_id, member_name=member_name, imported_at=imp.imported_at,
+        rows_added=imp.rows_added, rows_updated=imp.rows_updated, rows_skipped=imp.rows_skipped,
+        matched_shipments=matched, unmatched_shipments=len(ships) - matched,
+    )
+
+
+@router.post("/confirm", response_model=schemas.AmazonImportOut)
+def confirm_amazon(
+    body: schemas.AmazonConfirmIn,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    member = _member_or_404(db, user.id, body.member_id)
+    first_import = db.query(models.AmazonImport).filter(models.AmazonImport.user_id == user.id).first() is None
+    if first_import:
+        seed_default_rules(db, user.id)
+
+    cutoff = body.since - timedelta(days=SINCE_OVERLAP_DAYS) if body.since else None
+    existing = {
+        (i.order_id, i.line_no): i
+        for i in db.query(models.AmazonOrderItem).filter(
+            models.AmazonOrderItem.user_id == user.id, models.AmazonOrderItem.member_id == member.id,
+        )
+    }
+    existing_refunds = {
+        (r.order_id, r.line_no)
+        for r in db.query(models.AmazonRefund).filter(
+            models.AmazonRefund.user_id == user.id, models.AmazonRefund.member_id == member.id,
+        )
+    }
+
+    imp = models.AmazonImport(
+        user_id=user.id, member_id=member.id, file_kind=body.file_kind,
+        rows_read=len(body.items), rows_added=0, rows_updated=0, rows_skipped=0,
+    )
+    db.add(imp)
+    db.flush()
+
+    added: list[models.AmazonOrderItem] = []
+    updated = skipped = 0
+    seen: set[tuple[str, int]] = set()
+    for it in body.items:
+        key = (it.order_id, it.line_no)
+        if (cutoff and it.order_date < cutoff) or key in seen:
+            skipped += 1
+            continue
+        seen.add(key)
+        row = existing.get(key)
+        if row is None:
+            row = models.AmazonOrderItem(
+                user_id=user.id, member_id=member.id, import_id=imp.id,
+                order_id=it.order_id, line_no=it.line_no, order_date=it.order_date,
+                ship_date=it.ship_date, asin=it.asin, product_name=it.product_name,
+                quantity=it.quantity, item_total=it.item_total, payment_last4=it.payment_last4,
+                department=it.department,
+            )
+            db.add(row)
+            added.append(row)
+        elif row.ship_date is None and it.ship_date is not None:
+            row.ship_date = it.ship_date
+            row.asin = it.asin
+            row.item_total = it.item_total
+            row.department = it.department
+            updated += 1
+        else:
+            skipped += 1
+
+    for r in _numbered_refunds(body.refunds):
+        if (r.order_id, r.line_no) in existing_refunds:
+            skipped += 1
+            continue
+        db.add(models.AmazonRefund(
+            user_id=user.id, member_id=member.id, import_id=imp.id, order_id=r.order_id,
+            line_no=r.line_no, asin=r.asin or "", amount=r.amount, refund_date=r.refund_date,
+        ))
+
+    imp.rows_added, imp.rows_updated, imp.rows_skipped = len(added), updated, skipped
+    db.flush()
+    assign_types(db, user.id, added)
+    db.commit()
+    stats = rematch(db, user.id, member.id)
+    db.refresh(imp)
+    return _import_out(imp, member.name, []).model_copy(update={
+        "matched_shipments": stats.matched_shipments,
+        "unmatched_shipments": stats.unmatched_shipments,
+    })
+
+
+@router.get("/imports", response_model=list[schemas.AmazonImportOut])
+def list_imports(
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    imports = (
+        db.query(models.AmazonImport)
+        .filter(models.AmazonImport.user_id == user.id)
+        .order_by(models.AmazonImport.imported_at.desc(), models.AmazonImport.id.desc())
+        .all()
+    )
+    names = {m.id: m.name for m in db.query(models.HouseholdMember).filter(models.HouseholdMember.user_id == user.id)}
+    by_import: dict[int, list[models.AmazonOrderItem]] = {}
+    for i in db.query(models.AmazonOrderItem).filter(models.AmazonOrderItem.user_id == user.id):
+        by_import.setdefault(i.import_id, []).append(i)
+    return [_import_out(imp, names.get(imp.member_id, ""), by_import.get(imp.id, [])) for imp in imports]
+
+
+def _import_or_404(db: Session, user_id: int, import_id: int) -> models.AmazonImport:
+    return owned_or_404(db, models.AmazonImport, import_id, user_id, "Import not found")
+
+
+@router.patch("/imports/{import_id}", response_model=schemas.AmazonImportOut)
+def reassign_import(
+    import_id: int,
+    body: schemas.AmazonImportReassign,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    imp = _import_or_404(db, user.id, import_id)
+    member = _member_or_404(db, user.id, body.member_id)
+    imp.member_id = member.id
+    for model in (models.AmazonOrderItem, models.AmazonRefund):
+        db.query(model).filter(model.import_id == imp.id, model.user_id == user.id).update(
+            {model.member_id: member.id}, synchronize_session=False
+        )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That person already has some of these orders")
+    rematch(db, user.id)
+    db.refresh(imp)
+    items = db.query(models.AmazonOrderItem).filter(models.AmazonOrderItem.import_id == imp.id).all()
+    return _import_out(imp, member.name, items)
+
+
+@router.delete("/imports/{import_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_import(
+    import_id: int,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    imp = _import_or_404(db, user.id, import_id)
+    db.delete(imp)
+    db.commit()
+    rematch(db, user.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/rematch")
+def rematch_all(
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    stats = rematch(db, user.id)
+    return {
+        "matched_shipments": stats.matched_shipments,
+        "unmatched_shipments": stats.unmatched_shipments,
+        "matched_refunds": stats.matched_refunds,
+    }
+
+
+@router.patch("/items/{item_id}", response_model=schemas.AmazonItemTypeOut)
+def set_type(
+    item_id: int,
+    body: schemas.AmazonItemTypeIn,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    try:
+        changed = set_item_type(db, user.id, item_id, body.category_id, body.remember)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Not found")
+    return schemas.AmazonItemTypeOut(changed=changed)
+
+
+@router.get("/rules", response_model=list[schemas.AmazonRuleOut])
+def list_rules(
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    return (
+        db.query(models.AmazonTypeRule)
+        .filter(models.AmazonTypeRule.user_id == user.id)
+        .order_by(models.AmazonTypeRule.keyword)
+        .all()
+    )
+
+
+@router.post("/rules", response_model=schemas.AmazonRuleOut, status_code=status.HTTP_201_CREATED)
+def create_rule(
+    body: schemas.AmazonRuleIn,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    owned_or_404(db, models.Category, body.category_id, user.id, "Category not found")
+    rule = models.AmazonTypeRule(user_id=user.id, keyword=body.keyword, category_id=body.category_id)
+    db.add(rule)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A rule for that keyword already exists")
+    db.refresh(rule)
+    return rule
+
+
+@router.delete("/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_rule(
+    rule_id: int,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    rule = owned_or_404(db, models.AmazonTypeRule, rule_id, user.id, "Rule not found")
+    db.delete(rule)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/last-import", response_model=schemas.AmazonLastImportOut)
+def last_import(
+    member_id: int,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    _member_or_404(db, user.id, member_id)
+    latest: Optional[date] = (
+        db.query(models.AmazonOrderItem.order_date)
+        .filter(models.AmazonOrderItem.user_id == user.id, models.AmazonOrderItem.member_id == member_id)
+        .order_by(models.AmazonOrderItem.order_date.desc())
+        .limit(1)
+        .scalar()
+    )
+    return schemas.AmazonLastImportOut(order_date=latest)

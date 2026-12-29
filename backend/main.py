@@ -19,6 +19,7 @@ from backend.routers import (
 )
 from backend.routers import admin as admin_router_module
 from backend.routers import imports as imports_router_module
+from backend.routers import amazon as amazon_router_module
 from backend.routers import goals as goals_router_module
 from backend.routers import networth as networth_router_module
 from backend.routers import scenarios as scenarios_router_module
@@ -501,6 +502,7 @@ api_router.include_router(credit_cards.router)
 api_router.include_router(spending.router)
 api_router.include_router(admin_router_module.router)
 api_router.include_router(imports_router_module.router)
+api_router.include_router(amazon_router_module.router)
 api_router.include_router(goals_router_module.router)
 api_router.include_router(networth_router_module.router)
 api_router.include_router(scenarios_router_module.router)

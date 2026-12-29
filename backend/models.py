@@ -347,14 +347,17 @@ class AmazonOrderItem(Base):
 
 class AmazonRefund(Base):
     __tablename__ = "amazon_refunds"
-    __table_args__ = (UniqueConstraint("user_id", "member_id", "order_id", "asin", "refund_date", "amount"),)
+    __table_args__ = (UniqueConstraint("user_id", "member_id", "order_id", "line_no"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     member_id: Mapped[int] = mapped_column(Integer, ForeignKey("household_members.id"), nullable=False)
     import_id: Mapped[int] = mapped_column(Integer, ForeignKey("amazon_imports.id", ondelete="CASCADE"), nullable=False)
     order_id: Mapped[str] = mapped_column(String(32), nullable=False)
-    asin: Mapped[str | None] = mapped_column(String(16))
+    # Index of this refund within its order, in file order: the export can
+    # hold identical rows that are distinct refunds, so content can't dedupe.
+    line_no: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    asin: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # "" when unknown
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)  # positive
     refund_date: Mapped[date] = mapped_column(Date, nullable=False)
     matched_card_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("credit_card_transactions.id"))

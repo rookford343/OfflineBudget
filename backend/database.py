@@ -108,8 +108,29 @@ def upgrade_categories():
             conn.rollback()
 
 
+def rebuild_amazon_refunds_if_old(engine_=None) -> None:
+    """amazon_refunds first shipped deduping on (asin, refund_date, amount),
+    which merges distinct identical refunds. The table was empty when the
+    constraint changed to (order_id, line_no), so an old-shape EMPTY table is
+    dropped and recreated; one holding rows is never touched."""
+    eng = engine_ or engine
+    with eng.connect() as conn:
+        row = conn.execute(text(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='amazon_refunds'"
+        )).fetchone()
+        if row is None or "line_no" in (row[0] or ""):
+            return
+        if conn.execute(text("SELECT COUNT(*) FROM amazon_refunds")).scalar():
+            return
+        conn.execute(text("DROP TABLE amazon_refunds"))
+        conn.commit()
+    from backend import models
+    models.AmazonRefund.__table__.create(bind=eng, checkfirst=True)
+
+
 def upgrade_schema():
     """Add new columns to existing tables. Ignores errors for already-existing columns."""
+    rebuild_amazon_refunds_if_old(engine)
     stmts = [
         "ALTER TABLE accounts ADD COLUMN low_balance_threshold NUMERIC(14,2)",
         "ALTER TABLE users ADD COLUMN role VARCHAR(10) DEFAULT 'admin'",
