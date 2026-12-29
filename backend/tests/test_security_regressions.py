@@ -1538,3 +1538,25 @@ def test_category_breakdown__foreign_or_unknown_category_ids__are_refused(db_ses
         resp = client.get("/budget/category-breakdown", params={**base, "category_ids": ids})
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Category not found"
+
+
+def test_category_breakdown__oversized_category_ids_list__is_refused(db_session):
+    """category_ids is capped at 200 entries: an oversized list is a 422 before
+    any query runs, so a caller cannot force an unbounded IN clause."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend.routers import budget as budget_router_module
+
+    user = models.User(username="cap", hashed_password="x", display_name="Cap")
+    db_session.add(user)
+    db_session.commit()
+    app = FastAPI()
+    app.include_router(budget_router_module.router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(app)
+    base = {"year": 2026, "month": 8}
+    resp = client.get("/budget/category-breakdown", params={**base, "category_ids": list(range(1, 202))})
+    assert resp.status_code == 422
+    resp = client.get("/budget/category-breakdown", params={**base, "category_ids": list(range(1, 201))})
+    assert resp.status_code == 404  # at the cap it is accepted, then ids are checked for ownership

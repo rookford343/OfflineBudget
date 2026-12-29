@@ -340,13 +340,16 @@ def _apply_statements(db: Session, by_account: dict, statements) -> None:
         card = db.get(models.CreditCard, link.local_credit_card_id)
         if card is None:
             continue
-        if _hand_entry_is_newer_than_statement(card, st.last_statement_issue_date, today):
-            # Plaid still reports the previous statement; leave the user's
-            # entry (balance_due, its stamp, next_payment_date) alone until
-            # Plaid reports the newer one.
-            continue
         stored = card.last_statement_issue_date
         if stored is not None and st.last_statement_issue_date <= stored:
+            if _hand_entry_is_newer_than_statement(card, st.last_statement_issue_date, today):
+                # Plaid still reports the statement we already track while a
+                # newer one has closed and the user entered it; leave that
+                # entry (balance_due, its stamp, next_payment_date) alone
+                # until Plaid reports the newer statement. Only this
+                # same-statement path can be lagging: a statement strictly
+                # newer than the stored one is genuine and takes over below.
+                continue
             # Same statement: recompute what's left from the issuer's
             # current figure and this card's credits since it closed --
             # payments and returns alike -- instead of resetting balance_due

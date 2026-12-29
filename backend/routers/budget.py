@@ -107,7 +107,7 @@ def set_category_rollover(
 @router.get("/category-breakdown", response_model=list[schemas.MerchantSpendingEntry])
 def budget_category_breakdown(
     category_id: Optional[int] = None,
-    category_ids: Optional[list[int]] = Query(default=None),
+    category_ids: Optional[list[int]] = Query(default=None, max_length=200),
     year: int = date.today().year,
     month: int = date.today().month,
     limit: int = 25,
@@ -124,7 +124,7 @@ def budget_category_breakdown(
     `category_ids` is the alternative to `category_id` for the Spending chart's
     synthetic "Everything else" band: those are exact categories (the chart
     groups by leaf), so no children are added. Every id must belong to the
-    user, otherwise the whole call is a 404.
+    user, otherwise the whole call is a 404. At most 200 ids (422 beyond).
     """
     if (category_id is None) == (not category_ids):
         raise HTTPException(

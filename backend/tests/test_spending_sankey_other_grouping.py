@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from backend import models
 from backend.routers import spending as spending_router_module
-from backend.routers.spending import _MAX_STACK_CATEGORIES
+from backend.routers.spending import _MAX_STACK_CATEGORIES, _OTHER_SANKEY_ID
 from backend.dependencies import get_db, get_current_user
 
 
@@ -85,7 +85,7 @@ def test_small_categories_collapse_into_other_uncategorized_stays_separate(db_se
     # named categories + Other + Uncategorized, not one node per category
     assert len(expense_names) == _MAX_STACK_CATEGORIES + 2
 
-    other_link = next(l for l in body["links"] if l["target"] == "expense:Everything else")
+    other_link = next(l for l in body["links"] if l["target"] == _OTHER_SANKEY_ID)
     expected_other_total = sum(
         Decimal("10.00") * (num_categories - i)
         for i in range(_MAX_STACK_CATEGORIES, num_categories)

@@ -121,3 +121,18 @@ def test_reconcile_does_not_clear_a_newer_entry_on_the_previous_statements_payme
     assert reconcile_statement_payment(db_session, card, TODAY) is False
     db_session.refresh(card)
     assert card.balance_due == NEW_TOTAL
+
+
+def test_genuinely_newer_plaid_statement_issued_before_the_computed_close_takes_over(db_session):
+    """Plaid issues the statement a day before the card's statement_day close
+    (the 27th vs a day-28 close). It is strictly newer than the stored issue
+    date, so it is NOT the lagging previous statement: Plaid takes over
+    even though a hand entry exists after the computed close."""
+    user, card, conn = _world(db_session)
+    early_issue = date(2026, 4, 27)
+    assert OLD_ISSUE < early_issue < NEW_ISSUE
+    _sync(db_session, conn, [_stmt(early_issue, "2010.00", NEW_DUE)])
+    db_session.refresh(card)
+    assert card.last_statement_issue_date == early_issue
+    assert card.balance_due == Decimal("2010.00")
+    assert card.next_payment_date == NEW_DUE

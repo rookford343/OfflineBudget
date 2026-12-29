@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from backend import models
 from backend import schemas
@@ -15,21 +15,45 @@ from backend.services.budget_snapshot import compute_budget_snapshot
 from backend.services.recent_activity import get_recent_activity
 from backend.services.spending_figures import direct_actual, discretionary_left, mean_total, merge_breakdowns, monthly_averages
 
-# Bands on the stacked monthly chart before the tail collapses into "Other".
+# Bands on the stacked monthly chart before the tail collapses into the
+# synthetic "Everything else" band.
 _MAX_STACK_CATEGORIES = 12
-# Sentinel for the synthetic "Other" band; negative so it can never collide
-# with a real category id.
+# Sentinel for the synthetic "Everything else" band; negative so it can never
+# collide with a real category id.
 _OTHER_CATEGORY_ID = -1
 # Never "Other": users have a real top-level category with that name.
 _OTHER_CATEGORY_NAME = "Everything else"
+# Sankey node id of the synthetic band; real categories use "expense:<name>",
+# so a real category literally named "Everything else" stays a separate node.
+_OTHER_SANKEY_ID = "expense:__everything_else__"
 
 
 def _budgeted_category_ids(db: Session, user_id: int) -> set[int]:
-    """Categories the user has budgeted (any year/month); never collapsed."""
-    return {
-        cid for (cid,) in db.query(models.BudgetAllocation.category_id)
-        .filter(models.BudgetAllocation.user_id == user_id).distinct()
+    """Categories the app treats as budgeted; never collapsed: a positive
+    budget allocation (any year/month), an active recurring expense item
+    (the Committed part), and every child of a budgeted category."""
+    ids = {
+        cid for (cid,) in db.query(models.BudgetAllocation.category_id).filter(
+            models.BudgetAllocation.user_id == user_id,
+            models.BudgetAllocation.budgeted_amount > 0,
+        ).distinct()
     }
+    today = date.today()
+    ids |= {
+        cid for (cid,) in db.query(models.RecurringItem.category_id).filter(
+            models.RecurringItem.user_id == user_id,
+            models.RecurringItem.is_active.is_(True),
+            models.RecurringItem.type == models.RecurringType.expense,
+            models.RecurringItem.category_id.isnot(None),
+            or_(models.RecurringItem.end_date.is_(None), models.RecurringItem.end_date >= today),
+        ).distinct()
+    }
+    for cid, parent_id in db.query(models.Category.id, models.Category.parent_id).filter(
+        models.Category.user_id == user_id, models.Category.parent_id.isnot(None),
+    ):
+        if parent_id in ids:
+            ids.add(cid)
+    return ids
 
 
 def _named_keys(ranked: list, budgeted: set) -> set:
@@ -189,8 +213,9 @@ def spending_monthly_by_category(
                 key=lambda kv: span_totals[kv[0]], reverse=True,
             )
         ]
-        # Net-positive tail categories only, matching what the bar sums, so the
-        # drill-down's merchant list covers exactly the band that was clicked.
+        # Net-positive tail categories only. The band total also nets in any
+        # net-refund tail category, which has no drillable spend of its own, so
+        # the drill list is the band's spending, not necessarily its exact sum.
         collapsed = sorted(
             cid for cid, amt in month_data.items() if cid not in named_ids and amt > 0
         )
@@ -538,10 +563,6 @@ def spending_sankey(
         name: amt for name, amt in expense_totals.items()
         if name == "Uncategorized" or name in named_expense_names
     }
-    if other_total > 0:
-        grouped_expense_totals[_OTHER_CATEGORY_NAME] = (
-            grouped_expense_totals.get(_OTHER_CATEGORY_NAME, Decimal("0")) + other_total
-        )
     expense_totals = grouped_expense_totals
 
     nodes: list[schemas.SankeyNode] = []
@@ -551,14 +572,19 @@ def spending_sankey(
         nodes.append(schemas.SankeyNode(id=f"income:{name}", name=name, type="income"))
     for name in expense_totals:
         nodes.append(schemas.SankeyNode(id=f"expense:{name}", name=name, type="expense"))
+    if other_total > 0:
+        nodes.append(schemas.SankeyNode(id=_OTHER_SANKEY_ID, name=_OTHER_CATEGORY_NAME, type="expense"))
 
     # Total income pool node that aggregates all income
-    if income_totals and expense_totals:
+    has_expense = bool(expense_totals) or other_total > 0
+    if income_totals and has_expense:
         nodes.append(schemas.SankeyNode(id="income:__total__", name="Total Income", type="income_total"))
         for name, amount in income_totals.items():
             links.append(schemas.SankeyLink(source=f"income:{name}", target="income:__total__", value=amount))
         for name, amount in expense_totals.items():
             links.append(schemas.SankeyLink(source="income:__total__", target=f"expense:{name}", value=amount))
+        if other_total > 0:
+            links.append(schemas.SankeyLink(source="income:__total__", target=_OTHER_SANKEY_ID, value=other_total))
 
     return schemas.SankeyResponse(nodes=nodes, links=links)
 
