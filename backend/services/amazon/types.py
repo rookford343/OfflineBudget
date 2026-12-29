@@ -63,7 +63,7 @@ def assign_types(db: Session, user_id: int, items: list[models.AmazonOrderItem])
         if name in cat_ids
     }
     for item in items:
-        if item.item_category_id is not None:
+        if item.item_category_id is not None or item.user_id != user_id:
             continue
         if item.asin and item.asin in asin_map:
             item.item_category_id = asin_map[item.asin]

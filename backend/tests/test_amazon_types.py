@@ -116,3 +116,83 @@ def test_seed_is_idempotent_and_skips_missing_categories(db_session, test_user):
     rules = db_session.query(models.AmazonTypeRule).filter_by(user_id=test_user.id).all()
     assert {r.keyword for r in rules} == {"vitamin", "supplement", "ibuprofen", "bandage"}
     assert all(r.category_id == health.id for r in rules)
+
+
+def _other_user(db):
+    other = models.User(username="other", hashed_password="x", display_name="Other")
+    db.add(other)
+    db.commit()
+    return other
+
+
+def test_assign_types_ignores_other_users_data(db_session, test_user):
+    other = _other_user(db_session)
+    # Only user B has categories, a rule and an ASIN memory; A has same-named Home only for dept.
+    b_home, b_pets = _cat(db_session, other, "Home"), _cat(db_session, other, "Pets")
+    _rule(db_session, other, "widget", b_pets)
+    db_session.add(models.AmazonAsinType(user_id=other.id, asin="B000000009", category_id=b_home.id))
+    db_session.commit()
+    a_home = _cat(db_session, test_user, "Home")
+    asin_item, rule_item, dept_item = _items(db_session, test_user, [
+        ("Thing", "B000000009", None), ("Widget", None, None), ("Pan", None, "Kitchen")])
+    T.assign_types(db_session, test_user.id, [asin_item, rule_item, dept_item])
+    assert asin_item.item_category_id is None  # B's ASIN memory not used
+    assert rule_item.item_category_id is None  # B's rule not used
+    assert dept_item.item_category_id == a_home.id  # A's own category, not B's same-named one
+
+
+def test_assign_types_skips_foreign_items(db_session, test_user):
+    other = _other_user(db_session)
+    _cat(db_session, test_user, "Home")
+    (foreign,) = _items(db_session, other, [("Pan", None, "Kitchen")])
+    T.assign_types(db_session, test_user.id, [foreign])
+    assert foreign.item_category_id is None
+
+
+def test_seed_ignores_other_users_categories(db_session, test_user):
+    other = _other_user(db_session)
+    _cat(db_session, other, "Health")
+    T.seed_default_rules(db_session, test_user.id)
+    assert db_session.query(models.AmazonTypeRule).filter_by(user_id=test_user.id).count() == 0
+
+
+def test_set_item_type_rejects_foreign_item(db_session, test_user):
+    other = _other_user(db_session)
+    home = _cat(db_session, test_user, "Home")
+    (foreign,) = _items(db_session, other, [("A", "B000000005", None)])
+    with pytest.raises(LookupError):
+        T.set_item_type(db_session, test_user.id, foreign.id, home.id)
+    assert foreign.item_category_id is None
+
+
+def test_set_item_type_propagation_leaves_other_users_items(db_session, test_user):
+    other = _other_user(db_session)
+    home = _cat(db_session, test_user, "Home")
+    (mine,) = _items(db_session, test_user, [("A", "B000000006", None)])
+    (theirs,) = _items(db_session, other, [("A", "B000000006", None)])
+    assert T.set_item_type(db_session, test_user.id, mine.id, home.id) == 1
+    assert theirs.item_category_id is None
+    assert db_session.query(models.AmazonAsinType).filter_by(user_id=other.id).count() == 0
+
+
+def test_set_item_type_does_not_touch_other_users_memory(db_session, test_user):
+    other = _other_user(db_session)
+    b_home = _cat(db_session, other, "Home")
+    a_home = _cat(db_session, test_user, "Home")
+    db_session.add(models.AmazonAsinType(user_id=other.id, asin="B000000007", category_id=b_home.id))
+    db_session.commit()
+    (mine,) = _items(db_session, test_user, [("A", "B000000007", None)])
+    T.set_item_type(db_session, test_user.id, mine.id, a_home.id)
+    theirs = db_session.query(models.AmazonAsinType).filter_by(user_id=other.id).one()
+    assert theirs.category_id == b_home.id
+    assert db_session.query(models.AmazonAsinType).filter_by(user_id=test_user.id).one().category_id == a_home.id
+
+
+def test_seed_not_blocked_by_other_users_rules(db_session, test_user):
+    other = _other_user(db_session)
+    b_health = _cat(db_session, other, "Health")
+    _rule(db_session, other, "vitamin", b_health)
+    a_health = _cat(db_session, test_user, "Health")
+    T.seed_default_rules(db_session, test_user.id)
+    mine = db_session.query(models.AmazonTypeRule).filter_by(user_id=test_user.id, keyword="vitamin").one()
+    assert mine.category_id == a_health.id
