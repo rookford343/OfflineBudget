@@ -136,3 +136,14 @@ def test_genuinely_newer_plaid_statement_issued_before_the_computed_close_takes_
     assert card.last_statement_issue_date == early_issue
     assert card.balance_due == Decimal("2010.00")
     assert card.next_payment_date == NEW_DUE
+
+
+def test_first_plaid_statement_lagging_keeps_hand_entry(db_session):
+    """A card with no stored statement date (first Plaid statement) must get
+    the same lagging protection as one with a stored date."""
+    user, card, conn = _world(db_session)
+    card.last_statement_issue_date = None
+    db_session.commit()
+    _sync(db_session, conn, [_stmt(OLD_ISSUE, "1500.00", OLD_DUE)])
+    db_session.refresh(card)
+    assert card.balance_due == NEW_TOTAL
