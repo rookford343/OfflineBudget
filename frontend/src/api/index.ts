@@ -287,6 +287,34 @@ export const importApi = {
   confirm: (data: object) => api.post("/import/confirm", data).then((r) => r.data),
 };
 
+// ── Amazon order history ─────────────────────────────────────────────────────
+// A real export is a multi-MB ZIP, so upload/parse gets a longer timeout than the shared client's.
+const AMAZON_UPLOAD_TIMEOUT_MS = 120_000;
+export const amazonApi = {
+  preview: (file: File, memberId: number) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("member_id", String(memberId));
+    return api
+      .post("/amazon/preview", form, { headers: { "Content-Type": "multipart/form-data" }, timeout: AMAZON_UPLOAD_TIMEOUT_MS })
+      .then((r) => r.data);
+  },
+  confirm: (body: object) => api.post("/amazon/confirm", body, { timeout: AMAZON_UPLOAD_TIMEOUT_MS }).then((r) => r.data),
+  imports: () => api.get("/amazon/imports").then((r) => r.data),
+  reassign: (id: number, memberId: number) => api.patch(`/amazon/imports/${id}`, { member_id: memberId }).then((r) => r.data),
+  remove: (id: number) => api.delete(`/amazon/imports/${id}`),
+  rematch: () => api.post("/amazon/rematch").then((r) => r.data),
+  lastImport: (memberId: number) => api.get("/amazon/last-import", { params: { member_id: memberId } }).then((r) => r.data),
+  setItemType: (id: number, categoryId: number | null, remember: boolean) =>
+    api.patch(`/amazon/items/${id}`, { category_id: categoryId, remember }).then((r) => r.data),
+  rules: () => api.get("/amazon/rules").then((r) => r.data),
+  addRule: (r: { keyword: string; category_id: number }) => api.post("/amazon/rules", r).then((x) => x.data),
+  removeRule: (id: number) => api.delete(`/amazon/rules/${id}`),
+  summary: (start: string, end: string) => api.get("/amazon/summary", { params: { start, end } }).then((r) => r.data),
+  items: (params: { month: string; member_id?: number; category_id?: number }) =>
+    api.get("/amazon/items", { params }).then((r) => r.data),
+};
+
 // ── Admin ─────────────────────────────────────────────────────────────────────
 export const adminApi = {
   listUsers: () => api.get("/admin/users").then((r) => r.data),

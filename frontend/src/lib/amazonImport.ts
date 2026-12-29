@@ -1,0 +1,40 @@
+import { fmt } from "./utils";
+import { maskMoneyText } from "./maskMoney";
+
+export interface AmazonPreviewStats {
+  orders: number;
+  items: number;
+  refunds: number;
+  new_items: number;
+  existing_items: number;
+  first_date: string | null;
+  last_date: string | null;
+  total: string;
+  /** Not sent by the server today; shown when present. */
+  skipped?: number;
+}
+
+/** The server applies the 30-day overlap, so the last order date goes up as-is. */
+export function defaultSince(lastOrderDate: string | null): string | null {
+  return lastOrderDate;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function previewSentence(stats: AmazonPreviewStats, hidden = false): string {
+  if (stats.items === 0) return "No orders found in this file.";
+  const base =
+    `${plural(stats.orders, "order", "orders")}, ${plural(stats.items, "item", "items")}, ` +
+    `${fmt(stats.total)} from ${stats.first_date} to ${stats.last_date} — ` +
+    `${stats.new_items} new, ${stats.existing_items} already imported.`;
+  const skipped = stats.skipped ? ` ${stats.skipped} skipped (Whole Foods or unreadable rows).` : "";
+  return maskMoneyText(hidden, base + skipped);
+}
+
+/** Clear message for upload failures: 413 too large, 422 carries a safe `detail`. */
+export function uploadErrorMessage(e: any, fallback: string): string {
+  const status = e?.response?.status;
+  if (status === 413) return "That file is too large. Upload the ZIP Amazon sent, or just the Retail.OrderHistory CSV from inside it.";
+  if (status === 422 && typeof e?.response?.data?.detail === "string") return e.response.data.detail;
+  return fallback;
+}

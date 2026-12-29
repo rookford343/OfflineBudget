@@ -6,8 +6,9 @@ import { Upload, CheckCircle, AlertCircle, X, ArrowLeftRight, HelpCircle, Repeat
 import HelpPanel from "../components/HelpPanel";
 import { useNavigate } from "react-router-dom";
 import { sortCategoryList, byName } from "../lib/selectOptions";
+import AmazonImport from "../components/AmazonImport";
 
-type SourceTab = "checking" | "card";
+type SourceTab = "checking" | "card" | "amazon";
 
 function descriptionKey(desc: string): string {
   let key = desc.toLowerCase().trim();
@@ -285,16 +286,18 @@ export default function Import() {
         <div>
           <label className="label">Import Into</label>
           <div className="flex rounded-lg bg-gray-100 dark:bg-gray-700 p-1 w-fit">
-            {(["checking", "card"] as SourceTab[]).map(t => (
+            {(["checking", "card", "amazon"] as SourceTab[]).map(t => (
               <button key={t} type="button"
                 onClick={() => { setTab(t); setSourceId(null); setPreview(null); }}
                 className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors capitalize ${tab === t ? "bg-white dark:bg-gray-800 shadow-sm text-gray-900 dark:text-gray-100" : "text-gray-500 dark:text-gray-400"}`}>
-                {t === "checking" ? "Checking Account" : "Credit Card"}
+                {t === "checking" ? "Checking Account" : t === "card" ? "Credit Card" : "Amazon Orders"}
               </button>
             ))}
           </div>
         </div>
 
+        {tab === "amazon" ? <AmazonImport /> : (
+          <>
         <div>
           <label className="label">{tab === "checking" ? "Account" : "Credit Card"}</label>
           <select className="input w-full max-w-sm" value={sourceId ?? ""} onChange={e => setSourceId(parseInt(e.target.value))}>
@@ -329,6 +332,8 @@ export default function Import() {
             {error}
             <button onClick={() => setError(null)} className="ml-auto"><X size={14} /></button>
           </div>
+        )}
+          </>
         )}
       </div>
 
