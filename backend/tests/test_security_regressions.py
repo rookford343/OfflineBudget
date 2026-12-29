@@ -1599,3 +1599,86 @@ def test_category_breakdown__oversized_category_ids_list__is_refused(db_session)
     assert resp.status_code == 422
     resp = client.get("/budget/category-breakdown", params={**base, "category_ids": list(range(1, 201))})
     assert resp.status_code == 404  # at the cap it is accepted, then ids are checked for ownership
+
+
+# --- Amazon export upload safety -------------------------------------------
+# - zip bomb: a member whose compression ratio exceeds 100:1 is refused.
+# - zip member count: more than 5000 members is refused.
+# - zip traversal: member names such as ../../etc/x.csv are never used as paths
+#   (the parser works in memory and never opens a file).
+# - row cap: more than 200,000 CSV rows is refused.
+# - upload size cap (50 MB) is enforced by the router; its test lives with Task 5.
+
+
+def _zip_bytes(members: dict[str, bytes]) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+_AMAZON_ROW_HEADER = "Order ID,Order Date,Product Name,Quantity,Total Owed\n"
+
+
+def test_amazon_zip_bomb_refused():
+    from backend.services.amazon.parse import AmazonParseError, parse_export
+
+    bomb = _zip_bytes({"Retail.OrderHistory.1.csv": _AMAZON_ROW_HEADER.encode() + b"0" * 5_000_000})
+    with pytest.raises(AmazonParseError, match="compress"):
+        parse_export(bomb, "x.zip")
+
+
+def test_amazon_zip_member_count_cap():
+    from backend.services.amazon.parse import MAX_ZIP_MEMBERS, AmazonParseError, parse_export
+
+    many = _zip_bytes({f"f{i}.txt": b"x" for i in range(MAX_ZIP_MEMBERS + 1)})
+    with pytest.raises(AmazonParseError, match="files"):
+        parse_export(many, "x.zip")
+    ok = _zip_bytes(
+        {f"f{i}.txt": b"x" for i in range(MAX_ZIP_MEMBERS - 1)}
+        | {"Retail.OrderHistory.1.csv": _AMAZON_ROW_HEADER.encode()}
+    )
+    parse_export(ok, "x.zip")  # exactly at the cap is accepted
+
+
+def test_amazon_zip_member_size_cap(monkeypatch):
+    from backend.services.amazon import parse as amazon_parse
+
+    monkeypatch.setattr(amazon_parse, "MAX_MEMBER_BYTES", 100)
+    big = _zip_bytes({"Retail.OrderHistory.1.csv": (_AMAZON_ROW_HEADER + "1-1-1,2026-12-01,T,1,1.00\n" * 10).encode()})
+    with pytest.raises(amazon_parse.AmazonParseError, match="too large"):
+        amazon_parse.parse_export(big, "x.zip")
+
+
+def test_amazon_zip_traversal_names_ignored(monkeypatch):
+    import builtins
+
+    from backend.services.amazon.parse import parse_export
+
+    row = "1-1-1,2026-12-01,T,1,1.00\n"
+    data = _zip_bytes({
+        "../../etc/Retail.OrderHistory.evil.csv": (_AMAZON_ROW_HEADER + row).encode(),
+        "/abs/Retail.OrderHistory.2.csv": (_AMAZON_ROW_HEADER + row).encode(),
+    })
+
+    def no_disk(*args, **kwargs):
+        raise AssertionError("parser must not touch the filesystem")
+
+    monkeypatch.setattr(builtins, "open", no_disk)
+    items, _, _ = parse_export(data, "x.zip")
+    assert len(items) == 2  # read from memory by basename match only
+
+
+def test_amazon_row_cap(monkeypatch):
+    from backend.services.amazon import parse as amazon_parse
+
+    monkeypatch.setattr(amazon_parse, "MAX_CSV_ROWS", 3)
+    rows = "1-1-1,2026-12-01,T,1,1.00\n"
+    with pytest.raises(amazon_parse.AmazonParseError, match="rows"):
+        amazon_parse.parse_export((_AMAZON_ROW_HEADER + rows * 4).encode(), "x.csv")
+    items, _, _ = amazon_parse.parse_export((_AMAZON_ROW_HEADER + rows * 3).encode(), "x.csv")
+    assert len(items) == 3
