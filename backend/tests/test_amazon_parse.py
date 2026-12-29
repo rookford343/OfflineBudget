@@ -234,3 +234,18 @@ def test_real_export_shapes():
         (None, Decimal("8.00"), date(2026, 3, 15)),  # falls back to Creation Date
     ]
     assert meta.rows_skipped == 2  # the two wholefoods rows
+
+
+def test_overlong_fields_fit_the_columns():
+    from backend.services.amazon.parse import parse_export
+
+    csv = (
+        "Order ID,Order Date,Product Name,Quantity,Total Owed,ASIN\n"
+        f"111-0000000-0000001,2026-12-01,{'N' * 600},1,1.00,{'A' * 40}\n"
+        f"{'9' * 40},2026-12-01,Skipped,1,1.00,B000TEST01\n"
+    ).encode()
+    items, _refunds, meta = parse_export(csv, "o.csv")
+    assert len(items) == 1
+    assert len(items[0].product_name) == 512
+    assert items[0].asin is None
+    assert meta.rows_skipped == 1

@@ -1807,3 +1807,74 @@ def test_amazon_preview_error_does_not_echo_paths(db_session, test_user):
     r = c.post("/amazon/preview", data={"member_id": m.id}, files={"file": (name, b"not,a,real\nexport\n", "text/csv")})
     assert r.status_code == 422
     assert "secret" not in r.text and "/Users" not in r.text and "orders.csv" not in r.text
+
+
+def _body_limit_app(limits):
+    from fastapi import FastAPI, Request
+
+    from backend.middleware import BodySizeLimitMiddleware
+
+    app = FastAPI()
+    seen = {"handled": 0}
+
+    @app.post("/api/amazon/preview")
+    async def preview(request: Request):
+        body = await request.body()
+        seen["handled"] += 1  # only counts handlers that got the whole body
+        return {"n": len(body)}
+
+    app.add_middleware(BodySizeLimitMiddleware, limits=limits)
+    return app, seen
+
+
+def test_amazon_body_cap_rejects_on_content_length_before_handler():
+    from fastapi.testclient import TestClient
+
+    app, seen = _body_limit_app({("POST", "/api/amazon/preview"): 100})
+    c = TestClient(app)
+    assert c.post("/api/amazon/preview", content=b"x" * 101).status_code == 413
+    assert seen["handled"] == 0
+    assert c.post("/api/amazon/preview", content=b"x" * 100).status_code == 200
+
+
+def test_amazon_body_cap_counts_chunked_bodies_without_content_length():
+    from fastapi.testclient import TestClient
+
+    app, seen = _body_limit_app({("POST", "/api/amazon/preview"): 100})
+    c = TestClient(app)
+
+    def chunks(n):
+        for _ in range(n):
+            yield b"x" * 40
+
+    # no Content-Length (generator => chunked); 3 x 40 = 120 > 100
+    assert c.post("/api/amazon/preview", content=chunks(3)).status_code == 413
+    assert seen["handled"] == 0
+    assert c.post("/api/amazon/preview", content=chunks(2)).status_code == 200
+
+
+def test_amazon_body_cap_is_wired_into_the_app():
+    from backend.main import app
+    from backend.middleware import BodySizeLimitMiddleware
+
+    assert any(m.cls is BodySizeLimitMiddleware for m in app.user_middleware)
+
+
+def test_amazon_confirm_rejects_unbounded_fields(db_session, test_user):
+    from backend import models
+
+    m = models.HouseholdMember(user_id=test_user.id, name="Pat")
+    db_session.add(m)
+    db_session.commit()
+    c = _amazon_client(db_session, test_user)
+    base = {"order_id": "111-0000000-0000001", "line_no": 0, "order_date": "2026-01-01",
+            "product_name": "W", "quantity": 1, "item_total": "1.00"}
+
+    def post(**over):
+        return c.post("/amazon/confirm", json={"member_id": m.id, "items": [base | over]})
+
+    assert post(line_no=2**70).status_code == 422
+    assert post(product_name="x" * 513).status_code == 422
+    assert post(order_id="1" * 33).status_code == 422
+    assert post(asin="B" * 17).status_code == 422
+    assert post().status_code == 200

@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.config import settings
 from backend.database import create_tables, upgrade_schema, upgrade_categories, migrate_cushions, SessionLocal
-from backend.middleware import AuditMiddleware
+from backend.middleware import AuditMiddleware, BodySizeLimitMiddleware
 from backend.web import SecurityHeadersMiddleware, mount_frontend
 from backend.services.redact import redact_secrets
 from backend.services.job_locks import _bank_sync_lock, _daily_summary_lock
@@ -488,6 +488,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Added last = outermost: oversize uploads are refused before auth or parsing.
+app.add_middleware(BodySizeLimitMiddleware)
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(auth.router)

@@ -18,6 +18,9 @@ MAX_ZIP_MEMBERS = 5000  # real exports hold ~200 delivery photos; only two CSVs 
 MAX_MEMBER_BYTES = 100 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 100
 MAX_CSV_ROWS = 200_000
+MAX_PRODUCT_NAME = 512  # column widths: order id 32, ASIN 16 (real ones are 19 and 10)
+MAX_ORDER_ID = 32
+MAX_ASIN = 16
 LOCAL_TZ_NAME = "America/Indiana/Indianapolis"
 
 # Column aliases, normalized (lowercase, spaces collapsed). First match wins, so
@@ -172,6 +175,11 @@ def _clean_text(text: str) -> str | None:
     return None if not text or text.lower() in ("not available", "n/a") else text
 
 
+def _clean_asin(text: str) -> str | None:
+    asin = _clean_text(text)
+    return asin if asin is None or len(asin) <= MAX_ASIN else None
+
+
 def _excluded_site(text: str) -> bool:
     return any(word in text.lower() for word in EXCLUDED_WEBSITES)
 
@@ -243,7 +251,7 @@ def _parse_orders(index, reader, counter: _Counter, items: list[ParsedItem]) -> 
     for row in _rows(reader, counter):
         counter.read_row()
         order_id = _cell(row, c_order)
-        if not order_id:
+        if not order_id or len(order_id) > MAX_ORDER_ID:
             counter.rows_skipped += 1
             continue
         line_no = counter.lines.get(order_id, 0)
@@ -274,8 +282,8 @@ def _parse_orders(index, reader, counter: _Counter, items: list[ParsedItem]) -> 
                 line_no=line_no,
                 order_date=order_date,
                 ship_date=_parse_date(_cell(row, c_ship)),
-                asin=_clean_text(_cell(row, c_asin)),
-                product_name=_cell(row, c_name),
+                asin=_clean_asin(_cell(row, c_asin)),
+                product_name=_cell(row, c_name)[:MAX_PRODUCT_NAME],
                 quantity=quantity,
                 item_total=total,
                 payment_last4=_last4(_cell(row, c_pay)),
@@ -309,10 +317,10 @@ def _parse_refunds(index, reader, counter: _Counter, refunds: list[ParsedRefund]
         order_id = _cell(row, c_order)
         amount = _parse_money(_cell(row, c_amount))
         refund_date = next((d for d in (_parse_date(_cell(row, c)) for c in date_cols) if d), None)
-        if not order_id or amount is None or refund_date is None:
+        if not order_id or len(order_id) > MAX_ORDER_ID or amount is None or refund_date is None:
             counter.rows_skipped += 1
             continue
-        refunds.append(ParsedRefund(order_id, _clean_text(_cell(row, c_asin)), amount, refund_date))
+        refunds.append(ParsedRefund(order_id, _clean_asin(_cell(row, c_asin)), amount, refund_date))
 
 
 def _parse_csv(content: bytes, counter: _Counter, items: list, refunds: list) -> None:

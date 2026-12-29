@@ -104,3 +104,72 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 db.close()
 
         return response
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+# Upload routes whose bodies are bounded before any parsing or spooling.
+# preview: 50 MB file + 1 MB multipart slack; confirm: JSON round-trip of the parsed rows.
+BODY_LIMITS: dict[tuple[str, str], int] = {
+    ("POST", "/api/amazon/preview"): 51 * 1024 * 1024,
+    ("POST", "/api/amazon/confirm"): 64 * 1024 * 1024,
+}
+
+
+class BodySizeLimitMiddleware:
+    """Pure ASGI cap on request bodies for named routes: a declared
+    Content-Length over the limit is refused before the body is read, and a
+    body with no (or a lying) Content-Length is counted as it streams and
+    aborted once over. Runs outside auth so nothing oversized is ever spooled."""
+
+    def __init__(self, app, limits: dict[tuple[str, str], int] | None = None):
+        self.app = app
+        self.limits = BODY_LIMITS if limits is None else limits
+
+    async def __call__(self, scope, receive, send):
+        limit = self.limits.get((scope.get("method"), scope.get("path"))) if scope["type"] == "http" else None
+        if limit is None:
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers") or [])
+        declared = headers.get(b"content-length")
+        if declared is not None:
+            try:
+                too_big = int(declared) > limit
+            except ValueError:
+                too_big = True
+            if too_big:
+                await self._reject(scope, receive, send)
+                return
+
+        received = 0
+        started = False
+
+        async def counting_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise _BodyTooLarge
+            return message
+
+        async def tracking_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counting_receive, tracking_send)
+        except _BodyTooLarge:
+            if not started:
+                await self._reject(scope, receive, send)
+
+    @staticmethod
+    async def _reject(scope, receive, send):
+        response = Response("Request body too large", status_code=413, media_type="text/plain")
+        await response(scope, receive, send)
