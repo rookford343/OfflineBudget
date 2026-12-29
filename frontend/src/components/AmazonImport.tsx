@@ -2,10 +2,11 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle, ChevronDown, ChevronRight, Upload } from "lucide-react";
 import { amazonApi, householdMembersApi } from "../api";
-import { defaultSince, previewSentence, uploadErrorMessage, type AmazonPreviewStats } from "../lib/amazonImport";
+import { defaultSince, isStalePreview, previewSentence, uploadErrorMessage, type AmazonPreviewStats } from "../lib/amazonImport";
 import { useBalancesHidden } from "../store/balanceVisibility";
 
 interface Preview {
+  memberId: number;
   file_kind: string;
   items: any[];
   refunds: any[];
@@ -35,7 +36,9 @@ export default function AmazonImport() {
   const { data: imports = [] } = useQuery({ queryKey: ["amazon-imports"], queryFn: amazonApi.imports });
 
   const memberId: number | null = memberChoice ?? (members[0]?.id ?? null);
-  const { data: last } = useQuery({
+  const memberRef = useRef<number | null>(null);
+  memberRef.current = memberId;
+  const { data: last, isPending: lastPending } = useQuery({
     queryKey: ["amazon-last-import", memberId],
     queryFn: () => amazonApi.lastImport(memberId as number),
     enabled: memberId !== null,
@@ -62,8 +65,10 @@ export default function AmazonImport() {
   });
 
   const previewMut = useMutation({
-    mutationFn: (file: File) => amazonApi.preview(file, memberId as number),
+    mutationFn: ({ file, memberId: id }: { file: File; memberId: number }) =>
+      amazonApi.preview(file, id).then((data): Preview => ({ ...data, memberId: id })),
     onSuccess: (data: Preview) => {
+      if (isStalePreview(data.memberId, memberRef.current)) return;
       setPreview(data);
       setResult(null);
       setError(null);
@@ -77,7 +82,7 @@ export default function AmazonImport() {
   const confirmMut = useMutation({
     mutationFn: (p: Preview) =>
       amazonApi.confirm({
-        member_id: memberId,
+        member_id: p.memberId,
         since: scope === "new" ? defaultSince(lastDate) : null,
         file_kind: p.file_kind === "zip" ? "zip" : "csv",
         items: p.items,
@@ -95,11 +100,13 @@ export default function AmazonImport() {
     onError: (e: any) => setError(uploadErrorMessage(e, "Import failed")),
   });
 
+  const busy = previewMut.isPending || confirmMut.isPending;
+
   function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || memberId === null) return;
     setResult(null);
-    previewMut.mutate(file);
+    previewMut.mutate({ file, memberId });
   }
 
   return (
@@ -130,6 +137,7 @@ export default function AmazonImport() {
         <label className="label" htmlFor="amazon-member">Whose account</label>
         <div className="flex flex-wrap items-center gap-2">
           <select id="amazon-member" className="input w-full max-w-sm" value={memberId ?? ""}
+            disabled={busy}
             onChange={e => { setMemberChoice(parseInt(e.target.value)); setScopeChoice(null); resetFile(); }}>
             {members.length === 0 && <option value="">Add a person first…</option>}
             {members.map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -163,7 +171,7 @@ export default function AmazonImport() {
         <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Click to choose your Amazon ZIP (usually “Your Orders.zip”)</p>
         <p className="text-xs text-gray-400 mt-1">Upload the whole ZIP, or the Retail.OrderHistory CSV from inside it</p>
         <input id="amazon-file-input" ref={fileRef} type="file" accept=".zip,.csv" className="hidden"
-          disabled={memberId === null} onChange={onFile} />
+          disabled={memberId === null || lastPending || busy} onChange={onFile} />
       </label>
 
       {previewMut.isPending && <p className="text-sm text-gray-500 text-center">Reading file…</p>}

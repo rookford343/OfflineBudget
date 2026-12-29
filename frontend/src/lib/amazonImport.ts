@@ -38,3 +38,8 @@ export function uploadErrorMessage(e: any, fallback: string): string {
   if (status === 422 && typeof e?.response?.data?.detail === "string") return e.response.data.detail;
   return fallback;
 }
+
+/** A preview response only applies if the account it was read for is still the selected one. */
+export function isStalePreview(requestedMemberId: number, currentMemberId: number | null): boolean {
+  return requestedMemberId !== currentMemberId;
+}

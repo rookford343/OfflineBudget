@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { defaultSince, previewSentence, uploadErrorMessage } from "./amazonImport";
+import { defaultSince, isStalePreview, previewSentence, uploadErrorMessage } from "./amazonImport";
 
 const stats = {
   orders: 12, items: 20, refunds: 1, new_items: 15, existing_items: 5,
@@ -46,4 +46,10 @@ describe("uploadErrorMessage", () => {
   test("falls back", () => {
     expect(uploadErrorMessage({}, "Preview failed")).toBe("Preview failed");
   });
+});
+
+describe("isStalePreview", () => {
+  test("same member is fresh", () => expect(isStalePreview(3, 3)).toBe(false));
+  test("switched member is stale", () => expect(isStalePreview(3, 4)).toBe(true));
+  test("no member selected is stale", () => expect(isStalePreview(3, null)).toBe(true));
 });
