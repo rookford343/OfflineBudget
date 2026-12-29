@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.config import settings
 from backend.database import create_tables, upgrade_schema, upgrade_categories, migrate_cushions, SessionLocal
 from backend.services.amazon.retention import purge_old_amazon_data
+from backend.services.amazon.types import seed_existing_users
 from backend.middleware import AuditMiddleware, BodySizeLimitMiddleware
 from backend.web import SecurityHeadersMiddleware, mount_frontend
 from backend.services.redact import redact_secrets
@@ -442,6 +443,15 @@ def _run_amazon_purge() -> None:
         logger.exception("Amazon retention purge failed")
 
 
+def _run_amazon_retype() -> None:
+    """Add missing default Amazon rules and type untyped items. Never raises."""
+    try:
+        with SessionLocal() as db:
+            seed_existing_users(db)
+    except Exception:  # noqa: BLE001 -- housekeeping, not critical
+        logger.exception("Amazon default typing failed")
+
+
 _SWEEP_MINUTES = 20
 
 _scheduler = BackgroundScheduler()
@@ -481,6 +491,11 @@ async def _lifespan(app: FastAPI):
             _run_amazon_purge()
         except Exception:  # noqa: BLE001 -- never block startup on housekeeping
             logger.exception("Amazon retention purge failed at startup")
+    if settings.AMAZON_RETYPE_ON_STARTUP:
+        try:
+            _run_amazon_retype()
+        except Exception:  # noqa: BLE001 -- never block startup on housekeeping
+            logger.exception("Amazon default typing failed at startup")
     scheduler_on = settings.SCHEDULER_ENABLED
     if scheduler_on:
         _scheduler.start()

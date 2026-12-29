@@ -12,6 +12,7 @@ if os.environ.get("DATABASE_URL", _DEFAULT_DB_URL) == _DEFAULT_DB_URL:
     atexit.register(shutil.rmtree, _TEST_DB_DIR, ignore_errors=True)
     os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_DIR}/test.db"
 os.environ["AMAZON_PURGE_ON_STARTUP"] = "false"
+os.environ["AMAZON_RETYPE_ON_STARTUP"] = "false"
 
 from decimal import Decimal
 import pytest

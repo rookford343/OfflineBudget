@@ -38,6 +38,8 @@ The Amazon tab under Spending shows what you bought behind each Amazon card char
 
 Only the last 3 years of Amazon data are kept: older orders and refunds are skipped on import (the preview says how many) and any already stored are deleted automatically each day. Your item-type rules and remembered types are not affected.
 
+Items shipped to an address other than your usual one are typed **Gifts** (if you have that category) and show a "gift?" badge; the address itself is never stored, only that yes/no. Amazon's data ZIP also carries `Return Requests.csv`, which the app uses to fill in which product a refund was for. Items imported before gift detection existed pick it up when you re-import the same ZIP (already-imported rows are not duplicated). Default typing rules (toys, jewelry, storage and similar) are added automatically at startup and only ever fill in untyped items.
+
 On the Amazon tab you can filter by month, person and item type, and change an item's type. A change is always remembered for that product (its ASIN): its other purchases, and future imports of it, get the same type. Each Amazon charge on your card is matched to the shipment that explains it; unmatched shipments are shown as such.
 
 To change which person an import belongs to, re-run the matching, or delete an import, go to Settings → Household → **Amazon data**. Deleting asks for an inline confirmation and removes that import's items.

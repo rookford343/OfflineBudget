@@ -1,6 +1,8 @@
 """Typing Amazon order items: remembered product (ASIN), shipped-elsewhere
 (Gifts), keyword rules, then the item's Amazon department. Anything else stays
 uncategorized."""
+import logging
+
 from sqlalchemy.orm import Session
 
 from backend import models
@@ -9,9 +11,10 @@ GIFTS_CATEGORY = "Gifts"
 
 # Seed keyword rules: category name -> keywords (substring, case-insensitive).
 _DEFAULT_RULES: dict[str, tuple[str, ...]] = {
-    "Necessities": ("diaper", "wipes", "formula", "baby"),
-    "Home": ("paper towel", "toilet paper", "detergent", "trash bag", "dish"),
-    "Entertainment": ("book", "kindle edition", "paperback", "hardcover"),
+    "Necessities": ("diaper", "wipes", "formula", "baby", "breastfeeding"),
+    "Home": ("paper towel", "toilet paper", "detergent", "trash bag", "dish", "storage", "organizer", "outdoor"),
+    "Shopping": ("necklace", "jewelry", "chain"),
+    "Entertainment": ("book", "kindle edition", "paperback", "hardcover", "toy", "toys", "kids", "building"),
     "Health": ("vitamin", "supplement", "ibuprofen", "bandage"),
     "Pets": ("dog", "cat", "pet"),
 }
@@ -39,6 +42,16 @@ _DEPARTMENT_CATEGORIES: dict[str, str] = {
     "shoes": "Shopping",
     "sports": "Shopping",
     "office products": "Shopping",
+    # Values seen in real exports.
+    "toy": "Entertainment",
+    "baby product": "Necessities",
+    "office product": "Shopping",
+    "paperback": "Entertainment",
+    "hardcover": "Entertainment",
+    "board book": "Entertainment",
+    "kindle edition": "Entertainment",
+    "lawn & patio": "Home",
+    "patio, lawn & garden": "Home",
 }
 
 
@@ -195,3 +208,30 @@ def seed_default_rules(db: Session, user_id: int) -> None:
                 db.add(models.AmazonTypeRule(user_id=user_id, keyword=kw, category_id=cat_ids[cat_name]))
                 existing.add(kw)
     db.commit()
+
+
+logger = logging.getLogger(__name__)
+
+
+def seed_existing_users(db: Session) -> tuple[int, int]:
+    """Startup step: for every user with Amazon imports, add the default rules
+    they are missing (never touching a rule for a keyword they already have),
+    then type their UNTYPED items. Typed items are never changed. Idempotent.
+    Returns (rules_added, items_typed); logs only those counts."""
+    user_ids = [u for (u,) in db.query(models.AmazonImport.user_id).distinct()]
+    rules_added = items_typed = 0
+    for user_id in sorted(user_ids):
+        before = db.query(models.AmazonTypeRule).filter(models.AmazonTypeRule.user_id == user_id).count()
+        seed_default_rules(db, user_id)
+        rules_added += db.query(models.AmazonTypeRule).filter(models.AmazonTypeRule.user_id == user_id).count() - before
+        untyped = (
+            db.query(models.AmazonOrderItem)
+            .filter(models.AmazonOrderItem.user_id == user_id, models.AmazonOrderItem.item_category_id.is_(None))
+            .all()
+        )
+        assign_types(db, user_id, untyped)
+        items_typed += sum(1 for it in untyped if it.item_category_id is not None)
+        db.commit()
+    if rules_added or items_typed:
+        logger.info("Amazon default typing: added %d rules, typed %d items", rules_added, items_typed)
+    return rules_added, items_typed
