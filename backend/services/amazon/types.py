@@ -1,0 +1,144 @@
+"""Typing Amazon order items: remembered product (ASIN), keyword rules,
+then the item's Amazon department. Anything else stays uncategorized."""
+from sqlalchemy.orm import Session
+
+from backend import models
+
+# Seed keyword rules: category name -> keywords (substring, case-insensitive).
+_DEFAULT_RULES: dict[str, tuple[str, ...]] = {
+    "Necessities": ("diaper", "wipes", "formula", "baby"),
+    "Home": ("paper towel", "toilet paper", "detergent", "trash bag", "dish"),
+    "Entertainment": ("book", "kindle edition", "paperback", "hardcover"),
+    "Health": ("vitamin", "supplement", "ibuprofen", "bandage"),
+    "Pets": ("dog", "cat", "pet"),
+}
+
+# Amazon department (lowercase) -> category name.
+_DEPARTMENT_CATEGORIES: dict[str, str] = {
+    "kitchen": "Home",
+    "health and beauty": "Health",
+    "health & personal care": "Health",
+    "baby": "Necessities",
+    "grocery": "Groceries",
+    "pet supplies": "Pets",
+    "electronics": "Tech & Devices",
+    "computers": "Tech & Devices",
+    "cell phones & accessories": "Tech & Devices",
+    "books": "Entertainment",
+    "toys": "Entertainment",
+    "toys & games": "Entertainment",
+    "video games": "Entertainment",
+    "tools & home improvement": "Home",
+    "home & garden": "Home",
+    "home improvement": "Home",
+    "automotive": "Vehicles",
+    "apparel": "Shopping",
+    "shoes": "Shopping",
+    "sports": "Shopping",
+    "office products": "Shopping",
+}
+
+
+def _category_ids_by_name(db: Session, user_id: int) -> dict[str, int]:
+    rows = db.query(models.Category).filter(models.Category.user_id == user_id).all()
+    return {c.name: c.id for c in rows}
+
+
+def assign_types(db: Session, user_id: int, items: list[models.AmazonOrderItem]) -> None:
+    """Set item_category_id on items that have none: ASIN memory, then the
+    longest matching keyword rule, then the department default."""
+    asin_map = {
+        a.asin: a.category_id
+        for a in db.query(models.AmazonAsinType).filter(models.AmazonAsinType.user_id == user_id)
+    }
+    rules = sorted(
+        db.query(models.AmazonTypeRule).filter(models.AmazonTypeRule.user_id == user_id).all(),
+        key=lambda r: len(r.keyword),
+        reverse=True,
+    )
+    cat_ids = _category_ids_by_name(db, user_id)
+    dept_map = {
+        dept: cat_ids[name]
+        for dept, name in _DEPARTMENT_CATEGORIES.items()
+        if name in cat_ids
+    }
+    for item in items:
+        if item.item_category_id is not None:
+            continue
+        if item.asin and item.asin in asin_map:
+            item.item_category_id = asin_map[item.asin]
+            continue
+        name = item.product_name.lower()
+        rule = next((r for r in rules if r.keyword.lower() in name), None)
+        if rule is not None:
+            item.item_category_id = rule.category_id
+            continue
+        if item.department:
+            item.item_category_id = dept_map.get(item.department.strip().lower())
+    db.flush()
+
+
+def set_item_type(
+    db: Session, user_id: int, item_id: int, category_id: int | None, remember: bool = True
+) -> int:
+    """Set one item's category; when remembering, also type every item of
+    the same product. Raises LookupError for a foreign item or category."""
+    item = (
+        db.query(models.AmazonOrderItem)
+        .filter(models.AmazonOrderItem.id == item_id, models.AmazonOrderItem.user_id == user_id)
+        .first()
+    )
+    if item is None:
+        raise LookupError("item not found")
+    if category_id is not None:
+        owned = (
+            db.query(models.Category)
+            .filter(models.Category.id == category_id, models.Category.user_id == user_id)
+            .first()
+        )
+        if owned is None:
+            raise LookupError("category not found")
+
+    targets = [item]
+    if remember and item.asin:
+        memo = (
+            db.query(models.AmazonAsinType)
+            .filter(models.AmazonAsinType.user_id == user_id, models.AmazonAsinType.asin == item.asin)
+            .first()
+        )
+        if category_id is None:
+            if memo is not None:
+                db.delete(memo)
+        elif memo is None:
+            db.add(models.AmazonAsinType(user_id=user_id, asin=item.asin, category_id=category_id))
+        else:
+            memo.category_id = category_id
+        targets = (
+            db.query(models.AmazonOrderItem)
+            .filter(models.AmazonOrderItem.user_id == user_id, models.AmazonOrderItem.asin == item.asin)
+            .all()
+        )
+    changed = 0
+    for t in targets:
+        if t.item_category_id != category_id:
+            t.item_category_id = category_id
+            changed += 1
+    db.commit()
+    return changed
+
+
+def seed_default_rules(db: Session, user_id: int) -> None:
+    """Create the default keyword rules whose category exists. Idempotent."""
+    cat_ids = _category_ids_by_name(db, user_id)
+    existing = {
+        r.keyword
+        for r in db.query(models.AmazonTypeRule).filter(models.AmazonTypeRule.user_id == user_id)
+    }
+    for cat_name, keywords in _DEFAULT_RULES.items():
+        if cat_name not in cat_ids:
+            continue
+        for kw in keywords:
+            if kw not in existing:
+                db.add(models.AmazonTypeRule(user_id=user_id, keyword=kw, category_id=cat_ids[cat_name]))
+                existing.add(kw)
+    db.commit()

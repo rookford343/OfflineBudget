@@ -351,6 +351,8 @@ def upgrade_schema():
         # correct default is NULL -- no row has a scheduled change yet.
         "ALTER TABLE recurring_items ADD COLUMN pending_amount NUMERIC(14,2)",
         "ALTER TABLE recurring_items ADD COLUMN pending_amount_effective_date DATE",
+        # Amazon order-history item department (see models.AmazonOrderItem).
+        "ALTER TABLE amazon_order_items ADD COLUMN department VARCHAR(64)",
     ]
     with engine.connect() as conn:
         for s in stmts:

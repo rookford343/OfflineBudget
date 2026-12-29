@@ -342,6 +342,7 @@ class AmazonOrderItem(Base):
     matched_card_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("credit_card_transactions.id"))
     matched_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("transactions.id"))
     charge_date: Mapped[date | None] = mapped_column(Date)
+    department: Mapped[str | None] = mapped_column(String(64))
 
 
 class AmazonRefund(Base):
