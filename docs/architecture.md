@@ -316,6 +316,28 @@ Three tests keep the layer from eroding; all run in the normal suite.
   presentational code and unsaved-form previews. Percent ratios over backend figures may stay (allowlisted by entry)
   (decision (c)).
 
+## Amazon order history (context only)
+
+Amazon order data is **never an input to money calculations**. No headline figure
+(Safety Margin, Left to Spend, forecast, budgets) reads it. The one summation over it,
+`services/amazon/summary.py:_coverage`, is in the `calc_guard` allowlist as "Amazon context only".
+
+Tables: `amazon_imports` (one row per upload), `amazon_order_items`, `amazon_refunds`,
+`amazon_type_rules` (keyword to category) and `amazon_asin_types` (remembered item types).
+
+Matching links a shipment (items of one order shipped the same day) to a synced card or
+checking charge:
+
+- One-to-one: each charge matches at most one shipment and vice versa.
+- Amount within $0.01, ship date from -1 to +3 days of the charge's posting.
+- Ties prefer the shipment whose payment-card last 4 equals the charge's card.
+- If no single shipment fits, a subset of 2 to 4 shipments whose amounts sum to the charge is tried.
+- Refunds match credits within -2 to +5 days.
+
+Uploads go through `BodySizeLimitMiddleware` (`backend/middleware.py`): a pure ASGI cap on
+`POST /api/amazon/preview` (51 MB) and `/api/amazon/confirm` (64 MB), enforced on the declared
+Content-Length and again while the body streams, before any parsing or spooling.
+
 ## Decisions log
 
 Settled by the principal. Record any behavior change here.

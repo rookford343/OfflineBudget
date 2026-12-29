@@ -63,6 +63,19 @@ successfully, on demand, and after an app update that changes a calculation.
 Snapshots older than 13 months are deleted automatically. It lives only in
 the local database and never leaves the machine.
 
+**Amazon order history:** if you import your Amazon data, the app opens only
+`Order History.csv` and `Refund Details.csv` from the "Your Orders.zip" file
+Amazon sends you. That ZIP also holds delivery photos, PDFs and other files;
+the app never reads those. Whole Foods rows are skipped, and dates are
+converted from UTC to your local time. For each item the database stores the
+order id, order and ship date, product name, ASIN, Amazon department, quantity,
+amount, card last 4, which household member it belongs to, and an item type.
+It does **not** store shipping or billing addresses, gift messages or
+recipients, tracking numbers, or serial numbers. Uploads are capped at 50 MB.
+The file is processed on your machine and nothing is sent anywhere. The data
+is context only: it never changes a budget figure. Delete an import in
+Settings → Household → Amazon data, which removes its items and refunds.
+
 **Pending card charges:** if you connect a bank, the charges your card issuer
 currently lists as pending (date, merchant, amount). Each sync replaces the
 whole list, so a charge is deleted from it as soon as it posts. The list is a
@@ -189,6 +202,9 @@ wish items, change history, and every other row tied to you. Logins that were
 linked to yours are unlinked, not deleted: they become standalone logins with
 their own data intact. Settings that belong to the whole app (not to any user)
 are left alone.
+
+**Amazon orders:** Settings → Household → Amazon data → delete an import,
+or delete the database to remove everything.
 
 **Change history:** Settings → "Clear change history" removes every stored
 snapshot, or delete the database to remove it with everything else.

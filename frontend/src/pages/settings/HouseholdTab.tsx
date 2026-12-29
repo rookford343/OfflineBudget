@@ -4,6 +4,7 @@ import { adminApi, authApi } from "../../api";
 import { isAdmin } from "../../store/auth";
 import { Shield, Activity, User, Link, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { parseServerDateTime } from "../../lib/utils";
+import AmazonDataSection from "./AmazonDataSection";
 
 const emptyUser = { username: "", display_name: "", password: "", role: "viewer", linked_to_user_id: "" };
 
@@ -101,6 +102,8 @@ export default function HouseholdTab() {
           })}
         </div>
       </div>
+
+      <AmazonDataSection />
 
       {/* ── Activity Log ── */}
       <div className="card">
