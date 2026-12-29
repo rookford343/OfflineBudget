@@ -300,6 +300,87 @@ class HouseholdMember(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+# ── Amazon order history ─────────────────────────────────────────────────────
+
+class AmazonImport(Base):
+    """One uploaded Amazon order-history file (zip or csv) for a household
+    member. Deleting it removes the items and refunds it brought in."""
+    __tablename__ = "amazon_imports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("household_members.id"), nullable=False)
+    imported_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    file_kind: Mapped[str] = mapped_column(String(8), nullable=False)  # "zip" | "csv"
+    rows_read: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rows_added: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rows_updated: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rows_skipped: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    items: Mapped[list[AmazonOrderItem]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+    refunds: Mapped[list[AmazonRefund]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+
+
+class AmazonOrderItem(Base):
+    __tablename__ = "amazon_order_items"
+    __table_args__ = (UniqueConstraint("user_id", "member_id", "order_id", "line_no"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("household_members.id"), nullable=False)
+    import_id: Mapped[int] = mapped_column(Integer, ForeignKey("amazon_imports.id", ondelete="CASCADE"), nullable=False)
+    order_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    order_date: Mapped[date] = mapped_column(Date, nullable=False)
+    ship_date: Mapped[date | None] = mapped_column(Date)
+    asin: Mapped[str | None] = mapped_column(String(16))
+    product_name: Mapped[str] = mapped_column(String(512), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    item_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    payment_last4: Mapped[str | None] = mapped_column(String(4))
+    item_category_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("categories.id"))
+    matched_card_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("credit_card_transactions.id"))
+    matched_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("transactions.id"))
+    charge_date: Mapped[date | None] = mapped_column(Date)
+
+
+class AmazonRefund(Base):
+    __tablename__ = "amazon_refunds"
+    __table_args__ = (UniqueConstraint("user_id", "member_id", "order_id", "asin", "refund_date", "amount"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("household_members.id"), nullable=False)
+    import_id: Mapped[int] = mapped_column(Integer, ForeignKey("amazon_imports.id", ondelete="CASCADE"), nullable=False)
+    order_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    asin: Mapped[str | None] = mapped_column(String(16))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)  # positive
+    refund_date: Mapped[date] = mapped_column(Date, nullable=False)
+    matched_card_txn_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("credit_card_transactions.id"))
+
+
+class AmazonTypeRule(Base):
+    """Keyword -> category rule for typing Amazon items."""
+    __tablename__ = "amazon_type_rules"
+    __table_args__ = (UniqueConstraint("user_id", "keyword"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+    keyword: Mapped[str] = mapped_column(String(64), nullable=False)
+    category_id: Mapped[int] = mapped_column(Integer, ForeignKey("categories.id"), nullable=False)
+
+
+class AmazonAsinType(Base):
+    """Per-product (ASIN) category override for typing Amazon items."""
+    __tablename__ = "amazon_asin_types"
+    __table_args__ = (UniqueConstraint("user_id", "asin"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+    asin: Mapped[str] = mapped_column(String(16), nullable=False)
+    category_id: Mapped[int] = mapped_column(Integer, ForeignKey("categories.id"), nullable=False)
+
+
 # ── Recurring Items ───────────────────────────────────────────────────────────
 
 class RecurringItem(Base):
