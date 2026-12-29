@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { fmt } from "./utils";
 import { maskMoneyText } from "./maskMoney";
 
@@ -22,7 +23,9 @@ export function defaultSince(lastOrderDate: string | null): string | null {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function previewSentence(stats: AmazonPreviewStats, hidden = false): string {
-  if (stats.items === 0) return "No orders found in this file.";
+  if (stats.items === 0) {
+    return stats.refunds > 0 ? `No orders in this file, ${plural(stats.refunds, "refund", "refunds")}.` : "No orders found in this file.";
+  }
   const base =
     `${plural(stats.orders, "order", "orders")}, ${plural(stats.items, "item", "items")}, ` +
     `${fmt(stats.total)} from ${stats.first_date} to ${stats.last_date} — ` +
@@ -42,4 +45,19 @@ export function uploadErrorMessage(e: any, fallback: string): string {
 /** A preview response only applies if the account it was read for is still the selected one. */
 export function isStalePreview(requestedMemberId: number, currentMemberId: number | null): boolean {
   return requestedMemberId !== currentMemberId;
+}
+
+/** A refunds-only file is still worth importing. */
+export function canImport(stats: AmazonPreviewStats): boolean {
+  return stats.items > 0 || stats.refunds > 0;
+}
+
+/** Every Amazon query is keyed "amazon-…" first. */
+export function isAmazonQueryKey(key: readonly unknown[]): boolean {
+  return typeof key[0] === "string" && key[0].startsWith("amazon-");
+}
+
+/** Refresh everything Amazon after an import, delete, re-assign or re-match. */
+export function invalidateAmazonQueries(qc: QueryClient): Promise<void> {
+  return qc.invalidateQueries({ predicate: (q) => isAmazonQueryKey(q.queryKey) });
 }

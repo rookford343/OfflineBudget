@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { stackRows, type AmazonSummary } from "./amazonSummary";
+import { selectedMonth, stackRows, type AmazonSummary } from "./amazonSummary";
 
 const summary: AmazonSummary = {
   months: [
@@ -57,5 +57,21 @@ describe("stackRows", () => {
     const { rows, keys } = stackRows({ ...summary, months: [], members: [] }, "member");
     expect(rows).toEqual([]);
     expect(keys).toEqual([]);
+  });
+});
+
+describe("selectedMonth", () => {
+  const rows = [{ month: "2026-10" }, { month: "2026-11" }];
+  test("keeps a pick made for the current range that is still charted", () => {
+    expect(selectedMonth({ month: "2026-11", range: "r1" }, "r1", rows)).toBe("2026-11");
+  });
+  test("drops the pick once the range changes", () => {
+    expect(selectedMonth({ month: "2026-11", range: "r1" }, "r2", rows)).toBeNull();
+  });
+  test("drops a month that is no longer in the chart", () => {
+    expect(selectedMonth({ month: "2026-09", range: "r1" }, "r1", rows)).toBeNull();
+  });
+  test("nothing picked", () => {
+    expect(selectedMonth(null, "r1", rows)).toBeNull();
   });
 });

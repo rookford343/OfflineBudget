@@ -7,7 +7,7 @@ import { amazonApi, categoriesApi } from "../../api";
 import { fmt, fmtDate } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { sortCategoryList } from "../../lib/selectOptions";
-import { stackRows, AMAZON_PALETTE, type AmazonSummary } from "../../lib/amazonSummary";
+import { selectedMonth, stackRows, AMAZON_PALETTE, type AmazonSummary } from "../../lib/amazonSummary";
 import { useBalancesHidden } from "../../store/balanceVisibility";
 
 interface Props {
@@ -22,14 +22,16 @@ export default function AmazonTab({ start, end, ct }: Props) {
   const money = (v: string | number) => maskMoneyText(hidden, fmt(v));
 
   const [mode, setMode] = useState<"member" | "type">("member");
-  const [month, setMonth] = useState<string | null>(null);
+  // The chart month picked, tied to the range it was picked in (see selectedMonth).
+  const [picked, setPicked] = useState<{ month: string; range: string } | null>(null);
+  const range = `${start}|${end}`;
   const [personFilter, setPersonFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [showUnmatched, setShowUnmatched] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [ruleCat, setRuleCat] = useState("");
 
-  const { data: summary, isLoading } = useQuery<AmazonSummary>({
+  const { data: summary, isLoading, isError } = useQuery<AmazonSummary>({
     queryKey: ["amazon-summary", start, end],
     queryFn: () => amazonApi.summary(start, end),
     enabled: !!start && !!end,
@@ -37,7 +39,14 @@ export default function AmazonTab({ start, end, ct }: Props) {
   const { data: categories = [] } = useQuery<any[]>({ queryKey: ["categories"], queryFn: categoriesApi.list });
   const catOptions = useMemo(() => sortCategoryList(categories), [categories]);
   const { data: rules = [] } = useQuery<any[]>({ queryKey: ["amazon-rules"], queryFn: amazonApi.rules });
-  const { data: items = [] } = useQuery<any[]>({
+  const { rows, keys } = useMemo(
+    () => (summary ? stackRows(summary, mode) : { rows: [], keys: [] }),
+    [summary, mode],
+  );
+  const month = selectedMonth(picked, range, rows);
+  const setMonth = (m: string | null) => setPicked(m ? { month: m, range } : null);
+
+  const { data: items = [], isError: itemsError } = useQuery<any[]>({
     queryKey: ["amazon-items", month, personFilter, typeFilter],
     queryFn: () =>
       amazonApi.items({
@@ -65,13 +74,12 @@ export default function AmazonTab({ start, end, ct }: Props) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["amazon-rules"] }),
   });
 
-  const { rows, keys } = useMemo(
-    () => (summary ? stackRows(summary, mode) : { rows: [], keys: [] }),
-    [summary, mode],
-  );
   const catName = (id: number) => categories.find((c) => c.id === id)?.name ?? `#${id}`;
 
   if (isLoading) return <div className="card text-center py-8 text-gray-400 text-sm">Loading…</div>;
+  if (isError) {
+    return <div className="card text-center py-8 text-sm text-red-600" role="alert">Couldn't load Amazon data.</div>;
+  }
   if (!summary || (summary.members.length === 0 && summary.months.length === 0)) {
     return (
       <div className="card text-center py-8 text-sm text-gray-500 dark:text-gray-400">
@@ -97,7 +105,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
         <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Click a month to see its items. Refunds are netted into each month.</p>
         <ResponsiveContainer width="100%" height={260}>
           <BarChart data={rows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-            onClick={(s: any) => { const m = s?.activeLabel; if (m) setMonth((cur) => (cur === m ? null : m)); }}>
+            onClick={(s: any) => { const m = s?.activeLabel; if (m) setMonth(month === m ? null : m); }}>
             <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} />
             <XAxis dataKey="month" tick={{ fontSize: 10, fill: ct.tick }} axisLine={{ stroke: ct.grid }} tickLine={false} />
             <YAxis tickFormatter={(v: number) => (hidden ? "" : `$${Math.round(v)}`)} tick={{ fontSize: 11, fill: ct.tick }} axisLine={false} tickLine={false} />
@@ -171,7 +179,9 @@ export default function AmazonTab({ start, end, ct }: Props) {
             </select>
             <button type="button" aria-label="Close item list" onClick={() => setMonth(null)} className="p-1 max-lg:min-h-[44px]"><X size={16} /></button>
           </div>
-          {items.length === 0 ? (
+          {itemsError ? (
+            <p className="text-sm text-red-600" role="alert">Couldn't load Amazon data.</p>
+          ) : items.length === 0 ? (
             <p className="text-sm text-gray-400">No items match.</p>
           ) : (
             <ul className="divide-y divide-gray-100 dark:divide-gray-700">
@@ -198,7 +208,7 @@ export default function AmazonTab({ start, end, ct }: Props) {
 
       <div className="card">
         <h3 className="font-semibold text-sm mb-2">Item type rules</h3>
-        <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Changing an item's type remembers its wording as a rule for future imports.</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Changing an item's type remembers it for that product: its other purchases, and future imports of it, get the same type.</p>
         {rules.length === 0 ? (
           <p className="text-sm text-gray-400 mb-2">No rules yet.</p>
         ) : (

@@ -2,7 +2,9 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle, ChevronDown, ChevronRight, Upload } from "lucide-react";
 import { amazonApi, householdMembersApi } from "../api";
-import { defaultSince, isStalePreview, previewSentence, uploadErrorMessage, type AmazonPreviewStats } from "../lib/amazonImport";
+import {
+  canImport, defaultSince, invalidateAmazonQueries, isStalePreview, previewSentence, uploadErrorMessage, type AmazonPreviewStats,
+} from "../lib/amazonImport";
 import { useBalancesHidden } from "../store/balanceVisibility";
 
 interface Preview {
@@ -73,7 +75,8 @@ export default function AmazonImport() {
       setResult(null);
       setError(null);
     },
-    onError: (e: any) => {
+    onError: (e: any, vars) => {
+      if (isStalePreview(vars.memberId, memberRef.current)) return;
       setPreview(null);
       setError(uploadErrorMessage(e, "Couldn't read that file"));
     },
@@ -92,10 +95,7 @@ export default function AmazonImport() {
       setResult(data);
       setError(null);
       resetFile();
-      qc.invalidateQueries({ queryKey: ["amazon-imports"] });
-      qc.invalidateQueries({ queryKey: ["amazon-last-import"] });
-      qc.invalidateQueries({ queryKey: ["amazon-summary"] });
-      qc.invalidateQueries({ queryKey: ["amazon-items"] });
+      invalidateAmazonQueries(qc);
     },
     onError: (e: any) => setError(uploadErrorMessage(e, "Import failed")),
   });
@@ -143,14 +143,14 @@ export default function AmazonImport() {
             {members.map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
           {!adding && (
-            <button type="button" className="btn-secondary text-xs" onClick={() => setAdding(true)}>+ Add person</button>
+            <button type="button" className="btn-secondary text-xs" disabled={busy} onClick={() => setAdding(true)}>+ Add person</button>
           )}
         </div>
         {adding && (
           <form className="mt-2 flex gap-2" onSubmit={e => { e.preventDefault(); if (newName.trim()) addPersonMut.mutate(newName.trim()); }}>
             <input className="input w-full max-w-xs" placeholder="Name" aria-label="New person's name"
               value={newName} onChange={e => setNewName(e.target.value)} maxLength={100} />
-            <button type="submit" className="btn-primary text-xs" disabled={!newName.trim() || addPersonMut.isPending}>Add</button>
+            <button type="submit" className="btn-primary text-xs" disabled={!newName.trim() || addPersonMut.isPending || busy}>Add</button>
             <button type="button" className="btn-secondary text-xs" onClick={() => { setAdding(false); setNewName(""); }}>Cancel</button>
           </form>
         )}
@@ -187,7 +187,7 @@ export default function AmazonImport() {
         <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 space-y-3">
           <p className="text-sm text-gray-700 dark:text-gray-300">{previewSentence(preview.stats, hidden)}</p>
           <div className="flex gap-2">
-            <button type="button" className="btn-primary" disabled={confirmMut.isPending || preview.stats.items === 0}
+            <button type="button" className="btn-primary" disabled={confirmMut.isPending || !canImport(preview.stats)}
               onClick={() => confirmMut.mutate(preview)}>
               {confirmMut.isPending ? "Importing…" : "Import"}
             </button>

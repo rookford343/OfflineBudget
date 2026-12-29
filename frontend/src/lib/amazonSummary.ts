@@ -58,3 +58,13 @@ export function stackRows(summary: AmazonSummary, mode: "member" | "type"): { ro
   });
   return { rows, keys };
 }
+
+/** The month picked on the chart, if it was picked for the range now shown and is still charted. */
+export function selectedMonth(
+  picked: { month: string; range: string } | null,
+  range: string,
+  rows: { month: string }[],
+): string | null {
+  if (!picked || picked.range !== range) return null;
+  return rows.some((r) => r.month === picked.month) ? picked.month : null;
+}

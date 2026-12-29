@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, ShoppingBag, Trash2 } from "lucide-react";
 import { amazonApi, householdMembersApi } from "../../api";
+import { invalidateAmazonQueries } from "../../lib/amazonImport";
 import { parseServerDateTime } from "../../lib/utils";
 
 interface ImportRow {
@@ -30,9 +31,7 @@ export default function AmazonDataSection() {
   const [notice, setNotice] = useState<string | null>(null);
 
   function refresh() {
-    for (const key of ["amazon-imports", "amazon-last-import", "amazon-summary", "amazon-items"]) {
-      qc.invalidateQueries({ queryKey: [key] });
-    }
+    invalidateAmazonQueries(qc);
     qc.invalidateQueries({ queryKey: ["household-members"] });
   }
   const fail = (fallback: string) => (e: any) => { setNotice(null); setError(e?.response?.data?.detail ?? fallback); };
@@ -69,7 +68,7 @@ export default function AmazonDataSection() {
       {error && <p className="text-sm text-red-600 mb-3" role="alert">{error}</p>}
       {notice && <p className="text-sm text-green-600 mb-3">{notice}</p>}
       {imports.length === 0 ? (
-        <p className="text-sm text-gray-400">No Amazon imports yet. Add one from Spending → Amazon.</p>
+        <p className="text-sm text-gray-400">No Amazon imports yet. Add one from Import → Amazon.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
