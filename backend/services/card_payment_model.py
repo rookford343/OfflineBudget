@@ -130,6 +130,55 @@ def pending_card_debits_by_card(
     return out
 
 
+def pending_debits_for_current_statement(
+    db: Session, card: models.CreditCard, rows: list[models.AccountPendingTransaction], today: date,
+) -> list[models.AccountPendingTransaction]:
+    """The card's pending bank debits that pay the CURRENT statement: `rows`
+    minus any that already show up on the card as a payment credit for the
+    previous statement.
+
+    Live case: autopay for the old statement posted on the card as a payment
+    credit three days before the new statement closed, while the matching
+    checking debit was still pending at the bank. The user then entered the
+    new statement by hand. Netting that debit against the new statement's
+    balance_due read the forecast high by the full payment.
+
+    A debit belongs to the previous statement when the card has a payment
+    credit (same wording test as `_payment_in_transit`, same lookback) that
+    matches it within the coverage slop and is dated on or before the current
+    statement's close. The close is the most recent statement_day on or before
+    `today`, not last_statement_issue_date, which lags a hand-entered
+    statement. Each credit pairs with at most one debit. A credit dated after
+    the close pays the current statement, so its debit still nets."""
+    if not rows or not card.statement_day:
+        return list(rows)
+    from backend.services.forecast_engine import _IN_TRANSIT_CREDIT_DAYS, _IN_TRANSIT_DEBIT_LEAD_DAYS
+    from backend.services.spending_helpers import is_card_payment
+    from backend.services.statement_reconcile import _FULL_COVERAGE_SLOP  # circular at module level
+
+    close = _most_recent_occurrence_on_or_before(card.statement_day, today)
+    credits = [
+        c for c in db.query(models.CreditCardTransaction).filter(
+            models.CreditCardTransaction.card_id == card.id,
+            models.CreditCardTransaction.amount < 0,
+            models.CreditCardTransaction.date >= today - timedelta(days=_IN_TRANSIT_CREDIT_DAYS),
+            models.CreditCardTransaction.date <= close,
+        ).all() if is_card_payment(c.merchant) or is_card_payment(c.description)
+    ]
+    previous: set[int] = set()
+    for credit in sorted(credits, key=lambda c: c.date):
+        credit_amount = -Decimal(str(credit.amount))
+        for row in sorted(rows, key=lambda r: r.date):
+            if (
+                id(row) not in previous
+                and row.date >= credit.date - timedelta(days=_IN_TRANSIT_DEBIT_LEAD_DAYS)
+                and abs(-Decimal(str(row.amount)) - credit_amount) <= _FULL_COVERAGE_SLOP
+            ):
+                previous.add(id(row))
+                break
+    return [r for r in rows if id(r) not in previous]
+
+
 def card_payments(
     db: Session, user: models.User, account: models.Account, start: date, end: date, *,
     include_unbilled_card_bills: bool, proposal: ScenarioProposal | None = None,
@@ -251,7 +300,8 @@ def card_payment_plan(
         # (balance_due 0), the payment is already a credit on the card and
         # current_balance excludes it, so the estimate needs nothing more.
         pending_paid = sum(
-            (-Decimal(str(r.amount)) for r in pending_debits.get(card.id, [])), Decimal("0"),
+            (-Decimal(str(r.amount)) for r in pending_debits_for_current_statement(
+                db, card, pending_debits.get(card.id, []), today)), Decimal("0"),
         )
         statement_due = Decimal(str(card.balance_due or 0))
         excess_paid = max(pending_paid - statement_due, Decimal("0")) if statement_due > 0 else Decimal("0")
