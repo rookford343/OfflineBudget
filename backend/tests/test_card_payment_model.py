@@ -314,3 +314,103 @@ def test_safety_margin_does_not_double_count_this_months_subscription_on_a_fallb
     without = _safety_with_card_subscription(db_session, monkeypatch, with_item=False, username="fbnone")
     with_item = _safety_with_card_subscription(db_session, monkeypatch, with_item=True, username="fbsub")
     assert without - with_item == Decimal("200.00")
+
+
+# --- an entered statement amount on a card-paid bill (calc v26) -------------
+
+def _card_bill_setup(db_session, monkeypatch):
+    """A card with a locked statement and a $60.00 utility charged to it on the
+    10th, before the 20th close: the cycle estimate adds that bill."""
+    as_of = _freeze_today(monkeypatch)
+    user = _user(db_session, username="cardbilloverride")
+    account = _checking(db_session, user, balance="9000.00")
+    card = _card(db_session, user, name="Bill Card", statement_day=20, due_day=17,
+                 balance_due=Decimal("400.00"), current_balance=Decimal("400.00"),
+                 next_payment_date=date(2026, 11, 17))
+    item = models.RecurringItem(
+        user_id=user.id, account_id=account.id, card_id=card.id, name="Water",
+        amount=Decimal("60.00"), type=models.RecurringType.expense,
+        frequency=models.RecurringFrequency.monthly, day_of_month=10,
+        start_date=date(2026, 1, 1),
+    )
+    db_session.add(item)
+    db_session.commit()
+    return as_of, user, account, card, item
+
+
+def _cycle_subs(db_session, user, account, as_of):
+    from backend.services.card_payment_model import card_payments
+    payments = card_payments(db_session, user, account, as_of, date(2027, 1, 31),
+                             include_unbilled_card_bills=True, today=as_of)
+    est = [p for p in payments if p.basis["kind"] == "cycle_estimate"][0]
+    return est.amount, est.basis["subscriptions_before_close"]
+
+
+def test_entered_amount_changes_cycle_estimate_by_the_difference(db_session, monkeypatch):
+    as_of, user, account, card, item = _card_bill_setup(db_session, monkeypatch)
+    base_amount, base_subs = _cycle_subs(db_session, user, account, as_of)
+    assert base_subs == Decimal("60.00")
+
+    db_session.add(models.BillAmountOverride(
+        user_id=user.id, recurring_item_id=item.id, due_date=date(2026, 11, 10),
+        actual_amount=Decimal("95.25")))
+    db_session.commit()
+
+    amount, subs = _cycle_subs(db_session, user, account, as_of)
+    assert subs == Decimal("95.25")
+    assert amount - base_amount == Decimal("35.25")
+
+
+def test_entered_amount_for_another_month_does_not_leak(db_session, monkeypatch):
+    as_of, user, account, card, item = _card_bill_setup(db_session, monkeypatch)
+    db_session.add(models.BillAmountOverride(
+        user_id=user.id, recurring_item_id=item.id, due_date=date(2026, 12, 10),
+        actual_amount=Decimal("95.25")))
+    db_session.commit()
+    assert _cycle_subs(db_session, user, account, as_of)[1] == Decimal("60.00")
+
+
+def test_month_base_uses_entered_amount_on_a_card_paid_bill(db_session, monkeypatch):
+    from backend.services.month_base import build_month_base, card_bill_occurrences
+    as_of, user, account, card, item = _card_bill_setup(db_session, monkeypatch)
+    db_session.add(models.BillAmountOverride(
+        user_id=user.id, recurring_item_id=item.id, due_date=date(2026, 11, 10),
+        actual_amount=Decimal("95.25")))
+    db_session.commit()
+    occ = card_bill_occurrences(build_month_base(db_session, user, 2026, 11))
+    assert [(o.date, o.amount, o.overridden) for o in occ] == [(date(2026, 11, 10), Decimal("95.25"), True)]
+    dec = card_bill_occurrences(build_month_base(db_session, user, 2026, 12))
+    assert [(o.amount, o.overridden) for o in dec] == [(Decimal("60.00"), False)]
+
+
+def test_entered_amount_reaches_the_subscription_fallback(db_session, monkeypatch):
+    """A card with no estimate and no balance projects its bills as the payoff;
+    an entered statement amount is what gets projected."""
+    from backend.services.card_payment_model import card_payments
+    as_of = _freeze_today(monkeypatch)
+    user = _user(db_session, username="subfallbackoverride")
+    account = _checking(db_session, user, balance="9000.00")
+    card = _card(db_session, user, name="Sub Card", statement_day=14, due_day=11,
+                 balance_due=Decimal("0"), current_balance=Decimal("0"))
+    item = models.RecurringItem(
+        user_id=user.id, account_id=account.id, card_id=card.id, name="Water",
+        amount=Decimal("30.00"), type=models.RecurringType.expense,
+        frequency=models.RecurringFrequency.monthly, day_of_month=5,
+        start_date=date(2026, 1, 1))
+    db_session.add(item)
+    db_session.commit()
+
+    def lines():
+        return sorted((p.due, p.amount) for p in card_payments(
+            db_session, user, account, as_of, date(2027, 1, 31),
+            include_unbilled_card_bills=True, today=as_of))
+
+    before = lines()
+    db_session.add(models.BillAmountOverride(
+        user_id=user.id, recurring_item_id=item.id, due_date=date(2026, 12, 5),
+        actual_amount=Decimal("77.00")))
+    db_session.commit()
+    after = lines()
+    assert before != after
+    assert Decimal("77.00") in [a for _, a in after]
+    assert Decimal("77.00") not in [a for _, a in before]

@@ -13,6 +13,7 @@ import RecurringOwnerRollup from "../components/RecurringOwnerRollup";
 import RecurringAccountRollup from "../components/RecurringAccountRollup";
 import { CategoryOptions, AccountOptions, RecurringOptions } from "../lib/selectOptions";
 import { sortCategoryList, byName } from "../lib/selectOptions";
+import { canOverrideBill, nextMonthlyDue } from "../lib/billOverride";
 
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
@@ -24,21 +25,6 @@ function endMonthLabel(iso: string): string {
 }
 
 const emptyForm = { name: "", amount: "", type: "expense", frequency: "monthly", month_of_year: "1", account_id: "", category_id: "", owner_id: "", card_id: "", day_of_month: "15", start_date: new Date().toISOString().slice(0, 10), end_date: "", notes: "", statement_day: "", amount_varies: false, is_floating: false, is_essential: true, pending_amount: "", pending_amount_effective_date: "" };
-
-/** Next occurrence of a monthly item's due day, on or after today.
- *  Only monthly items get inline actual-amount entry: yearly and quarterly
- *  bills need a month as well as a day, and monthly utilities are the case
- *  that actually restates every cycle. */
-function nextMonthlyDue(dayOfMonth: number): string {
-  const now = new Date();
-  const daysIn = (y: number, m: number) => new Date(y, m + 1, 0).getDate();
-  // day_of_month 0 means "last day of the month" everywhere else in the app.
-  const dayFor = (y: number, m: number) => (dayOfMonth === 0 ? daysIn(y, m) : Math.min(dayOfMonth, daysIn(y, m)));
-  let y = now.getFullYear(), m = now.getMonth();
-  if (dayFor(y, m) < now.getDate()) { m += 1; if (m > 11) { m = 0; y += 1; } }
-  const d = dayFor(y, m);
-  return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-}
 
 export default function Recurring() {
   // Linking a detected descriptor to an item that already tracks that bill,
@@ -252,10 +238,10 @@ export default function Recurring() {
       : isQuarterly
         ? `${MONTHS[(item.month_of_year ?? 1) - 1]} ${dayNoun}, then every 3 months`
         : `${item.day_of_month === 0 ? "Last day" : `Day ${item.day_of_month}`} each month`;
-    // Only monthly expenses paid from checking get inline actual entry --
-    // that's the utility-bill case, where the real statement differs from the
+    // Monthly expenses get inline actual entry, card-paid ones included --
+    // the utility-bill case, where the real statement differs from the
     // modelled amount every cycle.
-    const canOverride = item.type === "expense" && item.frequency === "monthly" && !item.card_id;
+    const canOverride = canOverrideBill(item);
     const dueDate = canOverride ? nextMonthlyDue(item.day_of_month) : null;
     const override = dueDate ? overrideByKey[`${item.id}|${dueDate}`] : null;
     const projected = parseFloat(item.amount || "0");

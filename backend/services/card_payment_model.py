@@ -238,15 +238,24 @@ def _month_base_amount(
     add-back) counts it: an entered statement amount wins. Falls back to
     `amount_on` when the base has no such occurrence (e.g. a skipped one).
 
-    Used only for the early-charge amount match. The cycle estimate's own sum
-    (`subscriptions_before_close`) still adds `amount_on`, so an entered
-    statement amount can differ between the two for one bill; that gap is
-    left as is."""
+    Used for the early-charge amount match. The cycle estimate and the
+    subscription fallback use `_entered_amount` (the same entered amounts,
+    one query) so all three agree on a bill whose statement was entered."""
     key = (d.year, d.month)
     if key not in cache:
         base = build_month_base(db, user, d.year, d.month)
         cache[key] = {(o.recurring_item_id, o.date): o.amount for o in card_bill_occurrences(base)}
     return cache[key].get((item.id, d), amount_on(item, d))
+
+
+def _entered_amounts(db: Session, user: models.User) -> dict[tuple[int, date], Decimal]:
+    """Every entered statement amount (BillAmountOverride) the user has, keyed
+    (recurring_item_id, due_date): one query for a whole plan, not one per bill."""
+    return {
+        (o.recurring_item_id, o.due_date): o.actual_amount
+        for o in db.query(models.BillAmountOverride).filter(
+            models.BillAmountOverride.user_id == user.id).all()
+    }
 
 
 def card_payment_plan(
@@ -264,6 +273,13 @@ def card_payment_plan(
     out: list[CardPayment] = []
     overdue: list[CardPayment] = []
     month_amounts: dict[tuple[int, int], dict[tuple[int, date], Decimal]] = {}
+    entered = _entered_amounts(db, user)
+
+    def _entered_amount(item: models.RecurringItem, d: date) -> Decimal:
+        """`amount_on`, unless a statement amount was entered for that date --
+        the same precedence build_month_base applies."""
+        got = entered.get((item.id, d))
+        return got if got is not None else amount_on(item, d)
 
     # Card bills are paid from checking. CreditCard has no payment-account
     # link, so without this guard every payoff and estimate was injected into
@@ -521,7 +537,7 @@ def card_payment_plan(
                         and is_card_bill_in_month(item, cursor)
                     ):
                         continue
-                    subscriptions_before_close += amount_on(item, cursor)
+                    subscriptions_before_close += _entered_amount(item, cursor)
                 cursor += timedelta(days=1)
             derived_amount = carried + subscriptions_before_close
             derived_amount = max(derived_amount - excess_paid, Decimal("0"))
@@ -782,6 +798,7 @@ def card_payment_plan(
             by_payoff: dict[date, Decimal] = {}
             for charge_date, amount in _card_subscription_charges(
                 card_items_by_card.get(card.id, []), start, end, skip=_skip,
+                amount_for=_entered_amount,
             ).items():
                 payoff = _card_payoff_date_for_charge(card, charge_date)
                 by_payoff[payoff] = by_payoff.get(payoff, Decimal("0")) + amount

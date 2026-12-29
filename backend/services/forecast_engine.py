@@ -106,6 +106,7 @@ def _card_payoff_date_for_charge(card: "models.CreditCard", charge_date: date) -
 def _card_subscription_charges(
     items: list["models.RecurringItem"], start_date: date, end_date: date,
     skip: Callable[["models.RecurringItem", date], bool] | None = None,
+    amount_for: Callable[["models.RecurringItem", date], Decimal] | None = None,
 ) -> dict[date, Decimal]:
     """Total charged to a card on each day by its own recurring subscriptions.
 
@@ -120,14 +121,16 @@ def _card_subscription_charges(
     all land on the same dates the checking walk would put them on.
 
     `skip(item, day)` drops one charge (the Safety Margin walk uses it for
-    this month's card bills it subtracts on its own).
+    this month's card bills it subtracts on its own). `amount_for(item, day)`
+    replaces `amount_on` so an entered statement amount counts.
     """
+    amount_of = amount_for or amount_on
     charges: dict[date, Decimal] = {}
     current = start_date - timedelta(days=70)
     while current <= end_date:
         for item in items:
             if _fires_on(item, current) and not (skip and skip(item, current)):
-                charges[current] = charges.get(current, Decimal("0")) + amount_on(item, current)
+                charges[current] = charges.get(current, Decimal("0")) + amount_of(item, current)
         current += timedelta(days=1)
     return charges
 
