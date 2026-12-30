@@ -286,6 +286,34 @@ def get_pending_transactions(
             return rows
 
 
+def get_transactions(
+    access_token: str, start: date, end: date, *, transport: httpx.BaseTransport | None = None,
+) -> list[PlaidTransaction]:
+    """Every transaction (posted and pending) in [start, end] via
+    `/transactions/get`, paged by `options.offset` until `total_transactions`
+    rows are read (or a page comes back empty). Used by the one-off
+    purchase-date backfill."""
+    rows: list[PlaidTransaction] = []
+    offset = 0
+    while True:
+        body = {
+            "access_token": access_token,
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "options": {"count": 500, "offset": offset, "include_original_description": True},
+        }
+        data = _post("/transactions/get", body, transport)
+        page = data.get("transactions") or []
+        rows.extend(_parse_transaction(raw) for raw in page)
+        offset += len(page)
+        try:
+            total = int(data.get("total_transactions") or 0)
+        except (TypeError, ValueError) as exc:
+            raise PlaidError("MALFORMED_RESPONSE", "Plaid returned a malformed transaction total") from exc
+        if not page or offset >= total:
+            return rows
+
+
 def get_accounts(access_token: str, *, transport: httpx.BaseTransport | None = None) -> list[PlaidAccount]:
     data = _post("/accounts/get", {"access_token": access_token}, transport)
     accounts = []
