@@ -1,7 +1,8 @@
 """Real month totals for the Recurring page.
 
-Unlike services/recurring_math.monthly_equivalent (a smoothed "what does this
-cost per month on average" figure used by /recurring/breakdown), this answers
+Unlike services/recurring_math.monthly_equivalent (a per-item "what does this
+cost per month" figure, zero in a seasonal bill's off month, used by
+/recurring/breakdown), this answers
 "what actually lands in this specific calendar month": every day of the month
 is walked through forecast_engine._fires_on, the same predicate build_forecast
 itself uses, so this can never disagree with the day-by-day cash forecast on

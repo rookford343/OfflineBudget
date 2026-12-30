@@ -291,3 +291,166 @@ def test_breakdown_and_contingency_use_the_current_month(db_session, monkeypatch
     _Today.fixed = date(2027, 6, 10)
     jun = client.get("/recurring/breakdown").json()
     assert D(str(jun["expense_monthly"])) == D("60.00")
+
+
+# --- per-month consumers: contingency, inactive list, scenario strip ---------
+
+class _Today(date):
+    fixed = date(2027, 1, 10)
+
+    @classmethod
+    def today(cls):
+        return cls.fixed
+
+
+def _client(db_session, user):
+    app = FastAPI()
+    app.include_router(recurring_router_module.router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: user
+    return TestClient(app)
+
+
+def test_contingency_floor_sums_the_next_three_calendar_months(db_session, monkeypatch):
+    """Apr-Nov essential bill at $60: from Oct 15 the next three months are
+    Oct+Nov+Dec = 120 (not 3 x the current month = 180); from Nov 15 they wrap
+    into the new year, Nov+Dec+Jan = 60; from Dec 15, Dec+Jan+Feb = 0."""
+    user = _user(db_session, username="floor")
+    account = _checking(db_session, user)
+    _lawn(db_session, user, account, is_essential=True)
+    db_session.commit()
+    client = _client(db_session, user)
+    monkeypatch.setattr(recurring_router_module, "date", _Today)
+    expected = {date(2027, 10, 15): D("120.00"), date(2027, 11, 15): D("60.00"),
+                date(2027, 12, 15): D("0.00"), date(2027, 6, 15): D("180.00")}
+    for today, floor in expected.items():
+        _Today.fixed = today
+        resp = client.get("/recurring/contingency")
+        assert resp.status_code == 200
+        assert D(str(resp.json()["floor"])) == floor, today
+
+
+def test_contingency_cut_list_uses_the_current_month(db_session, monkeypatch):
+    user = _user(db_session, username="cut")
+    account = _checking(db_session, user)
+    _lawn(db_session, user, account, is_essential=False)
+    db_session.commit()
+    client = _client(db_session, user)
+    monkeypatch.setattr(recurring_router_module, "date", _Today)
+    _Today.fixed = date(2027, 1, 10)
+    assert [D(str(i["monthly_equivalent"])) for i in client.get("/recurring/contingency").json()["cut_list"]] == [D("0")]
+    _Today.fixed = date(2027, 6, 10)
+    assert [D(str(i["monthly_equivalent"])) for i in client.get("/recurring/contingency").json()["cut_list"]] == [D("60.00")]
+
+
+def test_breakdown_inactive_list_uses_the_current_month(db_session, monkeypatch):
+    user = _user(db_session, username="inact")
+    account = _checking(db_session, user)
+    _lawn(db_session, user, account, is_active=False)
+    db_session.commit()
+    client = _client(db_session, user)
+    monkeypatch.setattr(recurring_router_module, "date", _Today)
+    _Today.fixed = date(2027, 1, 10)
+    inactive = client.get("/recurring/breakdown").json()["inactive"]
+    assert [D(str(i["monthly_equivalent"])) for i in inactive] == [D("0")]
+    _Today.fixed = date(2027, 6, 10)
+    inactive = client.get("/recurring/breakdown").json()["inactive"]
+    assert [D(str(i["monthly_equivalent"])) for i in inactive] == [D("60.00")]
+
+
+def test_scenario_strip_costs_seasonal_items_by_the_current_month(db_session, monkeypatch):
+    """Existing seasonal item, a tweaked one (the season must survive the
+    stand-in copy) and a proposed one, in an off month and an on month."""
+    from backend.services import scenario_service
+    user = _user(db_session, username="strip")
+    account = _checking(db_session, user)
+    lawn = _lawn(db_session, user, account)
+    db_session.commit()
+    proposed = SimpleNamespace(id=None, amount=D("40.00"), frequency=models.RecurringFrequency.monthly,
+                               type=models.RecurringType.expense, active_months="6,7")
+    monkeypatch.setattr(scenario_service, "date", _Today)
+    tweak = [{"recurring_item_id": lawn.id, "amount_delta": "10.00"}]
+
+    _Today.fixed = date(2027, 1, 10)  # lawn and proposal both off
+    assert scenario_service._total_monthly_commitments(db_session, user.id, [proposed]) == D("0")
+    assert scenario_service._total_monthly_commitments(db_session, user.id, [], tweak) == D("0")
+    _Today.fixed = date(2027, 6, 10)  # both on
+    assert scenario_service._total_monthly_commitments(db_session, user.id, [proposed]) == D("100.00")
+    assert scenario_service._total_monthly_commitments(db_session, user.id, [], tweak) == D("70.00")
+    _Today.fixed = date(2027, 10, 10)  # lawn on, proposal off
+    assert scenario_service._total_monthly_commitments(db_session, user.id, [proposed]) == D("60.00")
+
+
+# --- season must contain the item's own firing months ------------------------
+
+def test_api_yearly_month_must_be_inside_the_season(api):
+    client, account = api
+    body = _body(account, frequency="yearly", month_of_year=7, active_months=[4, 5, 6])
+    resp = client.post("/recurring", json=body)
+    assert resp.status_code == 422
+    assert "Jul" in resp.json()["detail"]
+    assert client.post("/recurring", json={**body, "active_months": [6, 7]}).status_code == 201
+
+
+def test_api_quarterly_fire_months_must_be_inside_the_season(api):
+    client, account = api
+    body = _body(account, frequency="quarterly", month_of_year=1)  # Jan, Apr, Jul, Oct
+    assert client.post("/recurring", json={**body, "active_months": [1, 4, 7]}).status_code == 422
+    assert client.post("/recurring", json={**body, "active_months": [1, 4, 7, 10, 11]}).status_code == 201
+
+
+def test_api_patch_validates_the_merged_state(api):
+    client, account = api
+    item_id = client.post("/recurring", json=_body(account, frequency="yearly", month_of_year=7,
+                                                   active_months=[6, 7])).json()["id"]
+    assert client.patch(f"/recurring/{item_id}", json={"month_of_year": 9}).status_code == 422
+    assert client.patch(f"/recurring/{item_id}", json={"active_months": [1, 2]}).status_code == 422
+    assert client.patch(f"/recurring/{item_id}", json={"month_of_year": 6}).status_code == 200
+    # switching to monthly drops the yearly constraint
+    assert client.patch(f"/recurring/{item_id}", json={"frequency": "monthly", "active_months": [1]}).status_code == 200
+
+
+def test_bonus_plan_item_cannot_have_a_season_excluding_its_payout_month(db_session):
+    from backend.tests.test_bonus_plans_api import BODY, _client, _seed
+    user, item = _seed(db_session, username="bonusseason")  # pays out in April
+    item.active_months = "6,7"
+    db_session.commit()
+    c = _client(db_session, user)
+    resp = c.post("/bonus-plans", json={**BODY, "recurring_item_id": item.id})
+    assert resp.status_code == 422 and "Apr" in resp.json()["detail"]
+    item.active_months = "4"
+    db_session.commit()
+    assert c.post("/bonus-plans", json={**BODY, "recurring_item_id": item.id}).status_code == 201
+
+
+def test_bonus_item_season_cannot_be_patched_to_exclude_its_payout(db_session):
+    from backend.tests.test_bonus_plans_api import BODY, _client as bonus_client, _seed
+    user, item = _seed(db_session, username="bonuspatch")
+    assert bonus_client(db_session, user).post(
+        "/bonus-plans", json={**BODY, "recurring_item_id": item.id}).status_code == 201
+    resp = _client(db_session, user).patch(f"/recurring/{item.id}", json={"active_months": [6, 7]})
+    assert resp.status_code == 422
+
+
+def test_triage_monthly_amount_is_season_aware(db_session, monkeypatch):
+    from backend.services import recurring_triage
+    user = _user(db_session, username="triage")
+    account = _checking(db_session, user)
+    item = _lawn(db_session, user, account)
+    monkeypatch.setattr(recurring_triage, "date", _Today)
+    _Today.fixed = date(2027, 1, 10)
+    assert recurring_triage._item_out(db_session, item, [], [], False).monthly_amount == D("0.00")
+    _Today.fixed = date(2027, 6, 10)
+    assert recurring_triage._item_out(db_session, item, [], [], False).monthly_amount == D("60.00")
+
+
+def test_contingency_floor_wraps_into_the_next_year(db_session, monkeypatch):
+    """A Jan-Mar bill seen from Nov 15: Nov(off)+Dec(off)+Jan = 60."""
+    user = _user(db_session, username="wrap")
+    account = _checking(db_session, user)
+    _lawn(db_session, user, account, active_months="1,2,3", is_essential=True)
+    db_session.commit()
+    monkeypatch.setattr(recurring_router_module, "date", _Today)
+    _Today.fixed = date(2027, 11, 15)
+    resp = _client(db_session, user).get("/recurring/contingency")
+    assert D(str(resp.json()["floor"])) == D("60.00")

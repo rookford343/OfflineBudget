@@ -29,4 +29,17 @@ describe("nextMonthlyDue", () => {
     expect(nextMonthlyDue(0, new Date(2026, 1, 3))).toBe("2026-02-28");
     expect(nextMonthlyDue(31, new Date(2026, 3, 3))).toBe("2026-04-30");
   });
+  test("seasonal item skips off-season months, across the year end", () => {
+    const apr_nov = [4, 5, 6, 7, 8, 9, 10, 11];
+    expect(nextMonthlyDue(15, new Date(2026, 10, 20), apr_nov)).toBe("2027-04-15"); // Nov 20 passed -> Dec..Mar off
+    expect(nextMonthlyDue(15, new Date(2027, 0, 5), apr_nov)).toBe("2027-04-15");
+    expect(nextMonthlyDue(15, new Date(2027, 5, 5), apr_nov)).toBe("2027-06-15"); // in season: unchanged
+  });
+  test("a clamped day applies in the in-season month found", () => {
+    expect(nextMonthlyDue(31, new Date(2026, 0, 5), [2])).toBe("2026-02-28");
+  });
+  test("null or empty season behaves year-round", () => {
+    expect(nextMonthlyDue(5, new Date(2026, 11, 20), null)).toBe("2027-01-05");
+    expect(nextMonthlyDue(5, new Date(2026, 11, 20), [])).toBe("2027-01-05");
+  });
 });

@@ -1,4 +1,4 @@
-import { ALL_MONTHS, MONTH_SHORT, activeMonthsLabel, activeMonthsPayload } from "../lib/activeMonths";
+import { ALL_MONTHS, MONTH_SHORT, activeMonthsLabel, activeMonthsPayload, hasNoMonthsSelected } from "../lib/activeMonths";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { recurringApi, accountsApi, categoriesApi, cardsApi, billOverridesApi, householdMembersApi } from "../api";
@@ -209,6 +209,7 @@ export default function Recurring() {
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (hasNoMonthsSelected(form.active_months)) return;
     const data = { ...form, amount: parseFloat(form.amount), account_id: parseInt(form.account_id), category_id: form.category_id ? parseInt(form.category_id) : null, owner_id: form.owner_id ? parseInt(form.owner_id) : null, card_id: form.card_id ? parseInt(form.card_id) : null, day_of_month: parseInt(form.day_of_month), month_of_year: (form.frequency === "yearly" || form.frequency === "quarterly") ? parseInt(form.month_of_year) : null, active_months: activeMonthsPayload(form.active_months), end_date: form.end_date || null, statement_day: form.statement_day ? parseInt(form.statement_day) : null, is_floating: form.frequency === "monthly" && !!form.is_floating, is_essential: form.is_essential, pending_amount: form.pending_amount ? parseFloat(form.pending_amount) : null, pending_amount_effective_date: form.pending_amount_effective_date || null };
     if (editItem) updateMut.mutate({ id: editItem.id, data });
     else createMut.mutate(data);
@@ -243,7 +244,7 @@ export default function Recurring() {
     // the utility-bill case, where the real statement differs from the
     // modelled amount every cycle.
     const canOverride = canOverrideBill(item);
-    const dueDate = canOverride ? nextMonthlyDue(item.day_of_month) : null;
+    const dueDate = canOverride ? nextMonthlyDue(item.day_of_month, new Date(), item.active_months) : null;
     const override = dueDate ? overrideByKey[`${item.id}|${dueDate}`] : null;
     const projected = parseFloat(item.amount || "0");
     const actual = override ? parseFloat(override.actual_amount) : null;
@@ -668,7 +669,9 @@ export default function Recurring() {
                     );
                   })}
                 </div>
-                <p className="text-xs text-gray-400 mt-1">Bill only runs in the selected months — e.g. lawn care Apr–Nov</p>
+                {hasNoMonthsSelected(form.active_months)
+                  ? <p role="alert" className="text-xs text-red-500 mt-1">Pick at least one month</p>
+                  : <p className="text-xs text-gray-400 mt-1">Bill only runs in the selected months — e.g. lawn care Apr–Nov</p>}
               </div>
               <div><label className="label">Name</label><input className="input" placeholder="Electric Company" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} required /></div>
               <div><label className="label">Amount</label><input type="number" step="0.01" className="input" placeholder="180.00" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} required /></div>
@@ -772,7 +775,7 @@ export default function Recurring() {
               </div>
               <div><label className="label">Notes</label><input className="input" value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></div>
               <div className="flex gap-3 pt-2">
-                <button type="submit" className="btn-primary flex-1">{editItem ? "Save" : "Add"}</button>
+                <button type="submit" disabled={hasNoMonthsSelected(form.active_months)} className="btn-primary flex-1 disabled:opacity-50 disabled:cursor-not-allowed">{editItem ? "Save" : "Add"}</button>
                 <button type="button" onClick={() => setShowForm(false)} className="btn-secondary flex-1">Cancel</button>
               </div>
             </form>

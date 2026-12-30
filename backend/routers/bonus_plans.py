@@ -41,6 +41,12 @@ def _own_item(db: Session, user: models.User, item_id: int) -> models.RecurringI
         raise HTTPException(status_code=404, detail="Recurring item not found")
     if item.type != models.RecurringType.income or item.frequency != models.RecurringFrequency.yearly:
         raise HTTPException(status_code=422, detail="A bonus must use a yearly income item")
+    # The payout (bonus_plans.payout_date) is always in month_of_year; a season
+    # that excludes it would make the forecast skip the bonus it allocates.
+    problem = models.season_conflict(item.frequency, item.month_of_year,
+                                     models.parse_active_months(item.active_months))
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
     return item
 
 

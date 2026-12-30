@@ -1,4 +1,5 @@
 from __future__ import annotations
+import calendar
 from datetime import datetime, date
 from decimal import Decimal
 from enum import Enum as PyEnum
@@ -89,6 +90,27 @@ def active_in_month(item, month: int) -> bool:
     if not raw or not isinstance(raw, str):
         return True
     return str(month) in raw.split(",")
+
+
+def season_conflict(frequency, month_of_year, months) -> str | None:
+    """A message when a yearly/quarterly item's fire months are not all inside
+    its season (`months`: iterable of ints, or None for year-round), else None.
+    Such an item would silently skip those firings."""
+    if not months or month_of_year is None:
+        return None
+    allowed = set(months)
+    if frequency == RecurringFrequency.yearly:
+        fires = [month_of_year]
+    elif frequency == RecurringFrequency.quarterly:
+        fires = [((month_of_year - 1 + 3 * k) % 12) + 1 for k in range(4)]
+    else:
+        return None
+    outside = sorted(m for m in fires if m not in allowed)
+    if not outside:
+        return None
+    names = ", ".join(calendar.month_abbr[m] for m in outside)
+    return (f"active_months must include every month this {frequency.value} item fires "
+            f"(missing: {names})")
 
 
 class VerificationFeature(str, PyEnum):

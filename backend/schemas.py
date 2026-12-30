@@ -634,8 +634,8 @@ class ContingencyPlan(BaseModel):
 # ── Month Summary ─────────────────────────────────────────────────────────────
 # Real (not averaged) totals for one calendar month, built by walking every day
 # of the month through forecast_engine._fires_on -- see services/month_summary.py.
-# Unlike RecurringBreakdown's monthly_equivalent (a smoothed "what this costs
-# per month on average" figure), this is "what actually hits this specific
+# Unlike RecurringBreakdown's monthly_equivalent (a per-item "what this costs
+# per month" figure, zero in a seasonal bill's off month), this is "what actually hits this specific
 # month": a yearly bill counts in full only in its firing month, a biweekly
 # item counts once per real occurrence, and so on.
 

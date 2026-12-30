@@ -55,6 +55,7 @@ def create_recurring(
     if body.owner_id is not None:
         owned_or_404(db, models.HouseholdMember, body.owner_id, user.id, "Household member not found")
     data = body.model_dump()
+    _assert_season_fits(data["frequency"], data["month_of_year"], data["active_months"])
     data["active_months"] = models.encode_active_months(data["active_months"])
     item = models.RecurringItem(user_id=user.id, **data)
     db.add(item)
@@ -608,6 +609,9 @@ def update_recurring(
     # it's later flipped back to non-essential.
     if updates.get("is_essential") is True:
         updates["contingency_paused_at"] = None
+    merged_months = (updates["active_months"] if "active_months" in updates
+                     else models.parse_active_months(item.active_months))
+    _assert_season_fits(merged_frequency, updates.get("month_of_year", item.month_of_year), merged_months)
     if "active_months" in updates:
         updates["active_months"] = models.encode_active_months(updates["active_months"])
     for field, value in updates.items():
@@ -626,6 +630,12 @@ def delete_recurring(
     item = _get_or_404(db, user.id, item_id)
     item.is_active = False
     db.commit()
+
+
+def _assert_season_fits(frequency, month_of_year, months) -> None:
+    problem = models.season_conflict(frequency, month_of_year, months)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
 
 
 def _get_or_404(db: Session, user_id: int, item_id: int) -> models.RecurringItem:

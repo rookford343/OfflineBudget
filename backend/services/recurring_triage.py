@@ -5,6 +5,7 @@ unknown in every rollup until it is answered.
 """
 from __future__ import annotations
 import re
+from datetime import date
 from decimal import Decimal
 from sqlalchemy.orm import Session
 from backend import models, schemas
@@ -116,7 +117,7 @@ def _item_out(db, item, categories, rules, with_guess: bool) -> schemas.TriageIt
             guess = guess_category(latest.description, categories, rules) if latest else None
     return schemas.TriageItem(
         recurring_item_id=item.id, name=item.name, amount=item.amount,
-        frequency=item.frequency, monthly_amount=monthly_equivalent(item),
+        frequency=item.frequency, monthly_amount=monthly_equivalent(item, date.today().month),
         card_id=item.card_id,
         guess_category_id=guess.id if guess else None,
         guess_category_name=guess.name if guess else None,
