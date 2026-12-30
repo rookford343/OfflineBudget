@@ -49,8 +49,7 @@ export default function RecurringGroupPicker() {
                     <input
                       type="checkbox"
                       checked={!!c.recurring_group}
-                      disabled={mut.isPending}
-                      onChange={(e) => mut.mutate({ id: c.id, on: e.target.checked })}
+                      onChange={(e) => { if (!mut.isPending) mut.mutate({ id: c.id, on: e.target.checked }); }}
                     />
                     <span className="truncate">{c.name}</span>
                   </label>

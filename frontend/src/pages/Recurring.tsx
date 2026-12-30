@@ -10,6 +10,7 @@ import AmountDrift from "../components/AmountDrift";
 import TriageInbox from "../components/TriageInbox";
 import RecurringSummaryStrip from "../components/RecurringSummaryStrip";
 import RecurringGroupPicker from "../components/RecurringGroupPicker";
+import { maskIfHidden, useBalancesHidden } from "../store/balanceVisibility";
 import { splitGrouped } from "../lib/recurringGroups";
 import RecurringCategoryRollup from "../components/RecurringCategoryRollup";
 import RecurringOwnerRollup from "../components/RecurringOwnerRollup";
@@ -150,6 +151,7 @@ export default function Recurring() {
     onSuccess: invalidateBills,
   });
   const [showHelp, setShowHelp] = useState(false);
+  const balancesHidden = useBalancesHidden();
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const toggleGroup = (key: string) =>
     setOpenGroups((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
@@ -411,17 +413,19 @@ export default function Recurring() {
                 type="button"
                 onClick={() => toggleGroup(key)}
                 aria-expanded={isOpen}
-                aria-label={`${isOpen ? "Collapse" : "Expand"} ${g.name}`}
-                className="flex w-full items-center justify-between gap-2 py-2 text-sm font-medium"
+                aria-controls={`recurring-group-${key.replace(":", "-")}`}
+                className="flex w-full items-center justify-between gap-2 rounded py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 <span className="flex min-w-0 items-center gap-1 text-gray-900 dark:text-white">
                   {isOpen ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
                   <span className="truncate">{g.name}</span>
                   <span className="shrink-0 text-xs font-normal text-gray-400">{g.items.length} {g.items.length === 1 ? "item" : "items"}</span>
                 </span>
-                <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-300">{fmt(g.monthly)}/mo</span>
+                <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-300">{maskIfHidden(balancesHidden, fmt(g.monthly))}/mo</span>
               </button>
-              {isOpen && g.items.map((i: any) => <ItemRow key={i.id} item={i} />)}
+              <div id={`recurring-group-${key.replace(":", "-")}`} hidden={!isOpen}>
+                {isOpen && g.items.map((i: any) => <ItemRow key={i.id} item={i} />)}
+              </div>
             </div>
           );
         })}
