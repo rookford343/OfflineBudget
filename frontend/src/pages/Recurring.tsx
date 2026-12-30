@@ -1,3 +1,4 @@
+import { ALL_MONTHS, MONTH_SHORT, activeMonthsLabel, activeMonthsPayload } from "../lib/activeMonths";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { recurringApi, accountsApi, categoriesApi, cardsApi, billOverridesApi, householdMembersApi } from "../api";
@@ -24,7 +25,7 @@ function endMonthLabel(iso: string): string {
   return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`;
 }
 
-const emptyForm = { name: "", amount: "", type: "expense", frequency: "monthly", month_of_year: "1", account_id: "", category_id: "", owner_id: "", card_id: "", day_of_month: "15", start_date: new Date().toISOString().slice(0, 10), end_date: "", notes: "", statement_day: "", amount_varies: false, is_floating: false, is_essential: true, pending_amount: "", pending_amount_effective_date: "" };
+const emptyForm = { name: "", amount: "", type: "expense", frequency: "monthly", month_of_year: "1", account_id: "", category_id: "", owner_id: "", card_id: "", day_of_month: "15", start_date: new Date().toISOString().slice(0, 10), end_date: "", notes: "", active_months: ALL_MONTHS as number[], statement_day: "", amount_varies: false, is_floating: false, is_essential: true, pending_amount: "", pending_amount_effective_date: "" };
 
 export default function Recurring() {
   // Linking a detected descriptor to an item that already tracks that bill,
@@ -204,11 +205,11 @@ export default function Recurring() {
 
   function done() { qc.invalidateQueries({ queryKey: ["recurring"] }); qc.invalidateQueries({ queryKey: ["amount-drift"] }); qc.invalidateQueries({ queryKey: ["recurring-breakdown"] }); qc.invalidateQueries({ queryKey: ["recurring-month-summary"] }); qc.invalidateQueries({ queryKey: ["recurring-contingency"] }); setShowForm(false); setEditItem(null); }
   function openNew() { setForm({ ...emptyForm, account_id: accounts[0]?.id?.toString() ?? "" }); setEditItem(null); setEssentialTouched(false); setShowForm(true); }
-  function openEdit(i: any) { setEditItem(i); setForm({ name: i.name, amount: i.amount, type: i.type, frequency: i.frequency ?? "monthly", month_of_year: String(i.month_of_year ?? "1"), account_id: String(i.account_id), category_id: String(i.category_id ?? ""), owner_id: String(i.owner_id ?? ""), card_id: String(i.card_id ?? ""), day_of_month: String(i.day_of_month), start_date: i.start_date, end_date: i.end_date ?? "", notes: i.notes ?? "", statement_day: i.statement_day != null ? String(i.statement_day) : "", amount_varies: !!i.amount_varies, is_floating: !!i.is_floating, is_essential: !!i.is_essential, pending_amount: i.pending_amount != null ? String(i.pending_amount) : "", pending_amount_effective_date: i.pending_amount_effective_date ?? "" }); setEssentialTouched(false); setShowForm(true); }
+  function openEdit(i: any) { setEditItem(i); setForm({ name: i.name, amount: i.amount, type: i.type, frequency: i.frequency ?? "monthly", month_of_year: String(i.month_of_year ?? "1"), account_id: String(i.account_id), category_id: String(i.category_id ?? ""), owner_id: String(i.owner_id ?? ""), card_id: String(i.card_id ?? ""), day_of_month: String(i.day_of_month), start_date: i.start_date, end_date: i.end_date ?? "", notes: i.notes ?? "", active_months: (i.active_months ?? ALL_MONTHS) as number[], statement_day: i.statement_day != null ? String(i.statement_day) : "", amount_varies: !!i.amount_varies, is_floating: !!i.is_floating, is_essential: !!i.is_essential, pending_amount: i.pending_amount != null ? String(i.pending_amount) : "", pending_amount_effective_date: i.pending_amount_effective_date ?? "" }); setEssentialTouched(false); setShowForm(true); }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const data = { ...form, amount: parseFloat(form.amount), account_id: parseInt(form.account_id), category_id: form.category_id ? parseInt(form.category_id) : null, owner_id: form.owner_id ? parseInt(form.owner_id) : null, card_id: form.card_id ? parseInt(form.card_id) : null, day_of_month: parseInt(form.day_of_month), month_of_year: (form.frequency === "yearly" || form.frequency === "quarterly") ? parseInt(form.month_of_year) : null, end_date: form.end_date || null, statement_day: form.statement_day ? parseInt(form.statement_day) : null, is_floating: form.frequency === "monthly" && !!form.is_floating, is_essential: form.is_essential, pending_amount: form.pending_amount ? parseFloat(form.pending_amount) : null, pending_amount_effective_date: form.pending_amount_effective_date || null };
+    const data = { ...form, amount: parseFloat(form.amount), account_id: parseInt(form.account_id), category_id: form.category_id ? parseInt(form.category_id) : null, owner_id: form.owner_id ? parseInt(form.owner_id) : null, card_id: form.card_id ? parseInt(form.card_id) : null, day_of_month: parseInt(form.day_of_month), month_of_year: (form.frequency === "yearly" || form.frequency === "quarterly") ? parseInt(form.month_of_year) : null, active_months: activeMonthsPayload(form.active_months), end_date: form.end_date || null, statement_day: form.statement_day ? parseInt(form.statement_day) : null, is_floating: form.frequency === "monthly" && !!form.is_floating, is_essential: form.is_essential, pending_amount: form.pending_amount ? parseFloat(form.pending_amount) : null, pending_amount_effective_date: form.pending_amount_effective_date || null };
     if (editItem) updateMut.mutate({ id: editItem.id, data });
     else createMut.mutate(data);
   }
@@ -268,6 +269,9 @@ export default function Recurring() {
               : <span className={isYearly || isQuarterly ? "badge-amber" : "badge-blue"}>{item.frequency}</span>
             }
             <span className="text-xs text-gray-400">{dayLabel}</span>
+            {activeMonthsLabel(item.active_months) && (
+              <span className="badge-amber" title="Runs only in these months">{activeMonthsLabel(item.active_months)}</span>
+            )}
             {cardName && <span className="text-xs text-gray-400">· {cardName}</span>}
             {item.end_date && (
               <span className="badge-amber" title={`Ends ${item.end_date}`}>
@@ -650,6 +654,22 @@ export default function Recurring() {
                   )}
                 </div>
               )}
+              <div>
+                <label className="label">Runs in</label>
+                <div className="flex flex-wrap gap-1" role="group" aria-label="Months this bill runs in">
+                  {MONTH_SHORT.map((m, i) => {
+                    const on = form.active_months.includes(i + 1);
+                    return (
+                      <button key={m} type="button" aria-pressed={on}
+                        onClick={() => setForm({ ...form, active_months: on ? form.active_months.filter((x: number) => x !== i + 1) : [...form.active_months, i + 1] })}
+                        className={`px-2 py-1 text-xs font-medium rounded-md border transition-colors ${on ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white dark:bg-[#3a4256] border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-300"}`}>
+                        {m}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-gray-400 mt-1">Bill only runs in the selected months — e.g. lawn care Apr–Nov</p>
+              </div>
               <div><label className="label">Name</label><input className="input" placeholder="Electric Company" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} required /></div>
               <div><label className="label">Amount</label><input type="number" step="0.01" className="input" placeholder="180.00" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} required /></div>
               <div>

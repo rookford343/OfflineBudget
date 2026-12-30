@@ -1,3 +1,4 @@
+import { isActiveInMonth } from "../lib/activeMonths";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { recurringApi } from "../api";
@@ -53,6 +54,7 @@ export default function Calendar() {
   // Filter to items that fire in this month (monthly always, yearly only if month matches)
   const activeItems = recurring.filter((r: any) => {
     if (!r.is_active) return false;
+    if (!isActiveInMonth(r.active_months, month + 1)) return false;
     if (r.frequency === "yearly" && r.month_of_year !== month + 1) return false;
     return true;
   });
@@ -91,6 +93,7 @@ export default function Calendar() {
         let y = now.getFullYear();
         let m = now.getMonth() + offset;
         if (m > 11) { m -= 12; y += 1; }
+        if (!isActiveInMonth(r.active_months, m + 1)) continue;
         if (r.frequency === "yearly" && r.month_of_year !== m + 1) continue;
         const d = nextOccurrence(r, y, m);
         const diff = (d.getTime() - now.getTime()) / 86400000;
