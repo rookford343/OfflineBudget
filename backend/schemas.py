@@ -2242,6 +2242,7 @@ class SpendingHistory(BaseModel):
     name: str
     months: list[HistoryMonth]
     average: Optional[Decimal] = None  # full months only
+    pace_average: Optional[Decimal] = None  # What changed's prorated basis; the pill reads this
     top: Optional[list[MerchantSpendingEntry]] = None
     recent: Optional[list[SpendingLineItem]] = None
 

@@ -167,3 +167,42 @@ def test_insights_variable_only_respected(client, db_session, test_user, test_ac
     assert [h["category_name"] for h in on["hot"]] == ["Housing"]
     off = _insights(client, variable_only="true")
     assert off["largest"] is None and off["hot"] == [] and off["new_merchants"] == []
+
+
+# --- one percentage basis (polish round) ------------------------------------
+
+def test_pace_average_rules():
+    from backend.services.spending_insights import pace_average
+    today = date(2026, 11, 15)
+    six = {(2026, m): Decimal(600) for m in range(5, 11)}
+    assert pace_average(six, 2026, 11, today) == 300          # prorated 15/30
+    assert pace_average({k: v for k, v in six.items() if k[1] < 10}, 2026, 10, today) == 600  # past month, whole
+    short = {(2026, 9): Decimal(600), (2026, 10): Decimal(600)}
+    assert pace_average(short, 2026, 11, today) is None       # span 2 < 3
+    assert pace_average({}, 2026, 11, today) is None
+    # gap months count toward the span (first spend 6 months back, one month only)
+    assert pace_average({(2026, 5): Decimal(600)}, 2026, 11, today) == Decimal(600) / 6 * Decimal("0.5")
+
+
+def test_history_pace_average_matches_insights_basis(client, db_session, test_user, test_account, today):
+    dining = _cat(db_session, test_user, "Dining")
+    _history(db_session, test_user, test_account, dining, SIX, 600)
+    _spend(db_session, test_user, test_account, date(2026, 11, 10), 450, "Big dinner", dining)
+    [hot] = _insights(client)["hot"]
+    h = client.get("/spending/category-history", params={"category_id": dining.id}).json()
+    pace = Decimal(h["pace_average"])
+    current = Decimal(h["months"][-1]["total"])
+    assert float((current - pace) / pace) == pytest.approx(hot["pct"], abs=0.005)
+    assert pace == Decimal(hot["average"])
+    # the chart average is a different (unprorated, 11-month) figure and stays
+    assert Decimal(h["average"]) != pace
+
+
+def test_history_pace_average_null_when_short_and_for_merchant(client, db_session, test_user, test_account, today):
+    dining = _cat(db_session, test_user, "Dining")
+    _history(db_session, test_user, test_account, dining, [(2026, 9), (2026, 10)], 100, desc="Cafe")
+    h = client.get("/spending/category-history", params={"category_id": dining.id}).json()
+    assert h["pace_average"] is None
+    _history(db_session, test_user, test_account, dining, SIX[:2], 100, desc="Cafe")  # first spend May
+    m = client.get("/spending/merchant-history", params={"name": "Cafe"}).json()
+    assert Decimal(m["pace_average"]) == Decimal(100 * 4) / 6 * Decimal("0.5")

@@ -201,6 +201,7 @@ def _history_response(name: str, h) -> schemas.SpendingHistory:
         name=name,
         months=[schemas.HistoryMonth(month=m, total=t) for m, t in h.months],
         average=h.average,
+        pace_average=h.pace_average,
         top=None if h.top is None else [schemas.MerchantSpendingEntry(name=n, total=t, count=c) for n, t, c in h.top],
         recent=None if h.recent is None else [_line_item(r) for r in h.recent],
     )

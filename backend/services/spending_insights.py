@@ -85,17 +85,38 @@ def _category_month_totals(rows) -> dict[int, dict[tuple[int, int], Decimal]]:
     return out
 
 
+def pace_average(
+    months: dict[tuple[int, int], Decimal], year: int, month: int, today: date,
+) -> Decimal | None:
+    """The "usual" figure for one series in (year, month): its monthly totals
+    over the full months before it (callers pass up to HISTORY_MONTHS of them),
+    averaged across the months since its first spend, prorated by day of month
+    when the month is still in progress. None under MIN_HISTORY_MONTHS months of
+    history or a non-positive average. The one rule What changed and the
+    History pill share."""
+    if not months:
+        return None
+    earliest = min(months)
+    span = (year * 12 + month) - (earliest[0] * 12 + earliest[1])
+    if span < MIN_HISTORY_MONTHS:
+        return None
+    in_progress = (today.year, today.month) == (year, month)
+    fraction = Decimal(today.day) / Decimal(calendar.monthrange(year, month)[1]) if in_progress else Decimal(1)
+    average = sum(months.values(), ZERO) / span * fraction
+    return average if average > 0 else None
+
+
+def _prior_months_range(year: int, month: int) -> tuple[date, date]:
+    first = _shift_month(year, month, -HISTORY_MONTHS)
+    return date(first[0], first[1], 1), _month_bounds(*_shift_month(year, month, -1))[1]
+
+
 def _category_moves(
     db: Session, user_id: int, year: int, month: int, today: date, month_rows, **filters,
 ) -> tuple[list[CategoryMove], list[CategoryMove]]:
-    first = _shift_month(year, month, -HISTORY_MONTHS)
-    history_start = date(first[0], first[1], 1)
-    prior_end = _month_bounds(*_shift_month(year, month, -1))[1]
+    history_start, prior_end = _prior_months_range(year, month)
     history = _category_month_totals(spend_rows(db, user_id, history_start, prior_end, **filters))
     current = _category_month_totals(month_rows).copy()
-
-    in_progress = (today.year, today.month) == (year, month)
-    fraction = Decimal(today.day) / Decimal(calendar.monthrange(year, month)[1]) if in_progress else Decimal(1)
 
     names = {
         c.id: c for c in db.query(models.Category).filter(models.Category.user_id == user_id)
@@ -105,13 +126,8 @@ def _category_moves(
         category = names.get(category_id)
         if category is None:
             continue
-        # Full months the category has history for, up to the six before this one.
-        earliest = min(months)
-        span = (year * 12 + month) - (earliest[0] * 12 + earliest[1])
-        if span < MIN_HISTORY_MONTHS:
-            continue
-        average = sum(months.values(), ZERO) / span * fraction
-        if average <= 0:
+        average = pace_average(months, year, month, today)
+        if average is None:
             continue
         actual = current.get(category_id, {}).get((year, month), ZERO)
         delta = actual - average
@@ -182,6 +198,7 @@ def month_insights(
 class History:
     months: list[tuple[str, Decimal]]  # (YYYY-MM, net total), oldest first, zero filled
     average: Decimal | None  # full months only; None when there are none
+    pace_average: Decimal | None = None  # What changed's basis (see pace_average)
     top: list[tuple[str, Decimal, int]] | None = None
     recent: list | None = None  # ClassifiedRows, newest first
 
@@ -209,6 +226,17 @@ def _month_series(rows, months: int, today: date) -> tuple[list[tuple[str, Decim
     return series, (sum(full, ZERO) / len(full) if full else None)
 
 
+def _pace_for(db: Session, user_id: int, today: date, keep, **filters) -> Decimal | None:
+    """pace_average for the current month over the rows `keep` selects, read
+    from the same prior-months window What changed reads."""
+    start, end = _prior_months_range(today.year, today.month)
+    totals: defaultdict[tuple[int, int], Decimal] = defaultdict(Decimal)
+    for r in spend_rows(db, user_id, start, end, **filters):
+        if keep(r):
+            totals[(r.row.date.year, r.row.date.month)] += r.verdict.amount
+    return pace_average(dict(totals), today.year, today.month, today)
+
+
 def category_history(
     db: Session, user_id: int, category_ids: list[int], months: int, today: date, **filters,
 ) -> History:
@@ -221,8 +249,9 @@ def category_history(
     wanted = set(category_ids)
     rows = [r for r in spend_rows(db, user_id, start, end, **filters) if r.category_id in wanted]
     series, average = _month_series(rows, months, today)
+    pace = _pace_for(db, user_id, today, lambda r: r.category_id in wanted, **filters)
     top = merchant_totals(db, user_id, start, end, category_ids=category_ids, limit=TOP_MERCHANTS, **filters)
-    return History(months=series, average=average, top=top)
+    return History(months=series, average=average, pace_average=pace, top=top)
 
 
 def merchant_history(
@@ -235,5 +264,6 @@ def merchant_history(
     alias_map = build_alias_map(db, user_id)
     rows = [r for r in spend_rows(db, user_id, start, end, **filters) if _merchant_key(r, alias_map) == name]
     series, average = _month_series(rows, months, today)
+    pace = _pace_for(db, user_id, today, lambda r: _merchant_key(r, alias_map) == name, **filters)
     charges = sorted((r for r in rows if r.verdict.amount > 0), key=lambda r: r.row.date, reverse=True)
-    return History(months=series, average=average, recent=charges[:RECENT_CHARGES])
+    return History(months=series, average=average, pace_average=pace, recent=charges[:RECENT_CHARGES])

@@ -79,6 +79,7 @@ PRESENTATIONAL_OR_WRITER = {
     "routers/forecast.py:get_monthly_summary": "opening balance read off a forecast day (custom range)",
     "services/spending_insights.py:daily_totals": "Spending insights context only: per-day totals of the spend rows the Spending page already shows; feeds no budget figure",
     "services/spending_insights.py:_category_month_totals": "Spending insights context only: per-category monthly totals that rank what is running hot or cooling off; feeds no budget figure",
+    "services/spending_insights.py:_pace_for": "Spending insights context only: per-month totals of one category or merchant that feed the History pill's usual-pace figure; feeds no budget figure",
     "services/spending_insights.py:_month_series": "Spending insights context only: per-month totals and their average for a category or merchant history; feeds no budget figure",
     "services/spending_insights.py:_new_merchants": "Spending insights context only: per-merchant totals that rank first-time merchants; feeds no budget figure",
     "services/amazon/summary.py:_coverage": "Amazon context only: totals Amazon charges and the ones imported orders explain; feeds no budget figure",
