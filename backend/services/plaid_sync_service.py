@@ -214,7 +214,8 @@ def _import(
     matcher already gave to a different Plaid charge."""
     if not txns:
         return 0
-    parsed = [ParsedRow(date=t.date, description=t.description, amount=t.amount, external_id=_pid(t.id))
+    parsed = [ParsedRow(date=t.date, description=t.description, amount=t.amount, external_id=_pid(t.id),
+                        purchase_date=t.authorized_date)
               for t in txns]
     confirm = [
         schemas.ImportConfirmRow(
@@ -222,6 +223,7 @@ def _import(
             category_id=r.category_id, is_transfer=r.is_transfer,
             recurring_item_id=r.suggested_recurring_item_id,
             external_id=parsed[r.row_index].external_id,
+            purchase_date=parsed[r.row_index].purchase_date,
         )
         for r in build_preview(db, user, parsed, card_id=link.local_credit_card_id)
     ]
@@ -633,6 +635,8 @@ def _unlinked_names(item_accounts: list[PlaidAccount], by_account: dict) -> list
 
 def _apply_modified(row, txn: PlaidTransaction) -> None:
     row.date = txn.date
+    if txn.authorized_date is not None and not _user_edited(row):
+        row.purchase_date = txn.authorized_date
     if isinstance(row, models.Transaction):
         row.amount = txn.amount
         row.description = txn.description[:256]

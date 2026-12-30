@@ -562,6 +562,7 @@ def run_import(
                 is_actual=True,
                 source=source,
                 external_id=row.external_id,
+                purchase_date=row.purchase_date,
                 imported_at=now,
             )
             if not row.recurring_item_id:
@@ -659,6 +660,7 @@ def run_import(
                 merchant=row.description,
                 source=card_source,
                 external_id=row.external_id,
+                purchase_date=row.purchase_date,
                 recurring_item_id=row.recurring_item_id,
             )
             if not row.recurring_item_id:

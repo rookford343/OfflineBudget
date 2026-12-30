@@ -7,7 +7,7 @@ Safety Margin, Left to Spend, budgets, digests or emails; with the flag off
 every caller gets exactly the rows `classified_rows` returns.
 """
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -56,3 +56,25 @@ def spend_rows(
         return rows
     is_constant = constant_predicate(db, user_id)
     return [r for r in rows if not is_constant(r)]
+
+
+PURCHASE_LAG_DAYS = 10  # a purchase never posts before it happens; lag is capped
+
+
+def effective_day(row: models.Transaction | models.CreditCardTransaction) -> date:
+    """The day a row counts on in the Daily view: the purchase day when the
+    provider gave one, else the posting date. A purchase date after the
+    posting date is bad data, so the earlier day wins."""
+    purchased = getattr(row, "purchase_date", None)
+    return min(purchased, row.date) if purchased else row.date
+
+
+def spend_rows_by_effective_day(
+    db: Session, user_id: int, start: date, end: date, **filters,
+) -> list[ClassifiedRow]:
+    """`spend_rows` for a purchase-date range [start, end]. Posted rows are
+    fetched through end + PURCHASE_LAG_DAYS, then kept when their effective
+    day falls in the range. Used only by the Daily view; every other chart
+    stays on the posting date."""
+    rows = spend_rows(db, user_id, start, end + timedelta(days=PURCHASE_LAG_DAYS), **filters)
+    return [r for r in rows if start <= effective_day(r.row) <= end]

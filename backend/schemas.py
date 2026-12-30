@@ -1506,6 +1506,7 @@ class ImportConfirmRow(BaseModel):
     # Provider transaction id when the row came from a bank sync; None for
     # CSV/OFX and manual rows.
     external_id: Optional[str] = None
+    purchase_date: Optional[date] = None
 
 
 class ImportConfirmRequest(BaseModel):

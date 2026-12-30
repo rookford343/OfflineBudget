@@ -410,6 +410,9 @@ def upgrade_schema():
         "ALTER TABLE amazon_order_items ADD COLUMN department VARCHAR(64)",
         # Item shipped to an address other than the buyer's home (gift detection).
         "ALTER TABLE amazon_order_items ADD COLUMN shipped_elsewhere BOOLEAN NOT NULL DEFAULT 0",
+        # Purchase day (see models.Transaction.purchase_date); NULL is every existing row's value.
+        "ALTER TABLE transactions ADD COLUMN purchase_date DATE",
+        "ALTER TABLE credit_card_transactions ADD COLUMN purchase_date DATE",
     ]
     with engine.connect() as conn:
         for s in stmts:

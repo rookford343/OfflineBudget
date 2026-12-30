@@ -89,6 +89,9 @@ class SimpleFinTransaction:
     # when asked with pending=1. Callers must never import these as real
     # activity: the posted copy arrives later, often under a new id.
     pending: bool = False
+    # When the purchase happened (SimpleFIN transacted_at), for a POSTED record
+    # that carries one; None otherwise. `posted` stays the posting time.
+    transacted: datetime | None = None
 
 
 def _describe_http_error(exc: httpx.HTTPError) -> str:
@@ -203,10 +206,21 @@ def fetch_transactions(
                 description=t.get("description") or t.get("payee") or "Unknown",
                 raw=t,
                 pending=is_pending,
+                transacted=_transacted(t, is_pending),
             ))
         except (KeyError, TypeError, ValueError, InvalidOperation, OSError) as exc:
             raise SimpleFinError(f"SimpleFIN returned a malformed transaction record: {exc}") from exc
     return txns, balance, balance_date
+
+
+def _transacted(t: dict, is_pending: bool) -> datetime | None:
+    ts = t.get("transacted_at")
+    if is_pending or not ts:
+        return None
+    try:
+        return datetime.fromtimestamp(ts)
+    except (TypeError, ValueError, OSError):
+        return None  # a bad optional field never fails the sync
 
 
 def _get(access_url: str, params: dict, timeout: httpx.Timeout | float) -> dict:

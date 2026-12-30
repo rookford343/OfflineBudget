@@ -36,6 +36,8 @@ class ParsedRow:
     # CSV/OFX parsing never sets this, so those paths keep the legacy
     # date/amount/description dedup heuristic unchanged.
     external_id: str | None = None
+    # Day the purchase happened, when the provider says (Plaid, SimpleFIN).
+    purchase_date: date | None = None
 
 
 def detect_format(headers: list[str]) -> ImportFormat:

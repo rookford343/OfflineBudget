@@ -373,6 +373,7 @@ def _sync_link(
         ParsedRow(
             date=t.posted.date(), description=t.description, amount=t.amount,
             external_id=t.id,
+            purchase_date=t.transacted.date() if t.transacted else None,
         )
         for t in txns
     ]
@@ -390,6 +391,7 @@ def _sync_link(
                 category_id=r.category_id, is_transfer=r.is_transfer,
                 recurring_item_id=r.suggested_recurring_item_id,
                 external_id=parsed_rows[r.row_index].external_id,
+                purchase_date=parsed_rows[r.row_index].purchase_date,
             )
             for r in preview_rows
         ]

@@ -10,7 +10,7 @@ from backend import schemas
 from backend.dependencies import get_db, get_current_user
 from backend.services.spending_helpers import merchant_totals
 from backend.services.real_spend import ClassifiedRow, classified_rows
-from backend.services.spending_variable import spend_rows
+from backend.services.spending_variable import effective_day, spend_rows, spend_rows_by_effective_day
 from backend.services.spending_insights import category_history, daily_patterns, daily_totals, merchant_history, month_insights
 from backend.services.summary_generator import generate_monthly_digest, generate_weekly_digest
 from backend.services.budget_snapshot import compute_budget_snapshot
@@ -117,6 +117,7 @@ def spending_line_items(
     card_id: Optional[int] = None,
     limit: int = 25,
     variable_only: bool = False,
+    by_purchase_date: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
@@ -130,8 +131,14 @@ def spending_line_items(
     not two similar ones.
     """
     items: list[schemas.SpendingLineItem] = []
-    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only):
-        items.append(_line_item(r))
+    if by_purchase_date:
+        # The Daily view's day list: rows counted and dated by purchase day.
+        rows = spend_rows_by_effective_day(
+            db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only)
+        items = [_line_item(r, effective_day(r.row)) for r in rows]
+    else:
+        for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only):
+            items.append(_line_item(r))
 
     items.sort(key=lambda i: i.amount, reverse=True)
     return items[:limit]
@@ -141,13 +148,13 @@ def _today() -> date:
     return date.today()
 
 
-def _line_item(r: ClassifiedRow) -> schemas.SpendingLineItem:
+def _line_item(r: ClassifiedRow, day: date | None = None) -> schemas.SpendingLineItem:
     if r.source == "checking":
         description = r.row.description or "(no description)"
     else:
         description = r.row.merchant or "(no merchant)"
     return schemas.SpendingLineItem(
-        date=r.row.date, description=description, amount=r.verdict.amount, source=r.source,
+        date=day or r.row.date, description=description, amount=r.verdict.amount, source=r.source,
     )
 
 

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from backend import models
 from backend.services.merchant_normalizer import build_alias_map, display_name
-from backend.services.spending_variable import spend_rows
+from backend.services.spending_variable import effective_day, spend_rows_by_effective_day, spend_rows
 
 ZERO = Decimal("0")
 HOT_MIN_DOLLARS = Decimal("25")
@@ -60,13 +60,15 @@ def daily_totals(
     db: Session, user_id: int, start: date, end: date, **filters,
 ) -> list[tuple[date, Decimal, int]]:
     """[(day, net total, charge count)] for every day in [start, end], zero
-    filled. Refunds net against the day's total; `count` counts charges only."""
+    filled. Refunds net against the day's total; `count` counts charges only.
+    Days are purchase days (`effective_day`), not posting dates."""
     totals: defaultdict[date, Decimal] = defaultdict(Decimal)
     counts: defaultdict[date, int] = defaultdict(int)
-    for r in spend_rows(db, user_id, start, end, **filters):
-        totals[r.row.date] += r.verdict.amount
+    for r in spend_rows_by_effective_day(db, user_id, start, end, **filters):
+        day = effective_day(r.row)
+        totals[day] += r.verdict.amount
         if r.verdict.amount > 0:
-            counts[r.row.date] += 1
+            counts[day] += 1
     days = (end - start).days + 1
     return [
         (d, totals.get(d, ZERO), counts.get(d, 0))

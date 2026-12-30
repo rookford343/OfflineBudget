@@ -629,6 +629,10 @@ class Transaction(Base):
     category_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("categories.id"))
     recurring_item_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("recurring_items.id"))
     date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    # Day the purchase happened (Plaid authorized_date, SimpleFIN transacted_at);
+    # `date` stays the posting date. NULL for CSV/manual rows. Read only by the
+    # Daily view via spending_variable.effective_day.
+    purchase_date: Mapped[date | None] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)  # positive=credit, negative=debit
     description: Mapped[str] = mapped_column(String(256), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
@@ -736,6 +740,8 @@ class CreditCardTransaction(Base):
     recurring_item_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("recurring_items.id"))
     import_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("credit_card_imports.id"))
     date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    # See Transaction.purchase_date.
+    purchase_date: Mapped[date | None] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)  # positive=charge, negative=refund/credit
     merchant: Mapped[str] = mapped_column(String(256), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
