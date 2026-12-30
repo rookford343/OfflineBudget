@@ -26,6 +26,20 @@ Notes:
 - With balances hidden, every figure in the sheet is hidden too.
 - To remove a one-off later, delete it from the planned one-offs list.
 
+## Spending insights
+
+The Spending page is for seeing where money goes. It is context only: nothing here changes Safety Margin, Left to Spend, the forecast, budgets, digests or emails.
+
+**Hide constant expenses.** A switch next to the source picker, on by default and remembered in your browser. A charge counts as constant when it is a fixed bill, such as the mortgage or a subscription. That means it sits in a fixed (non-discretionary) category, or it is linked to a Recurring item. The exception is any Recurring item marked "amount varies" (electric, water, gas). Those always stay visible, because they change month to month and are worth watching. Charges with no category and no Recurring link count as variable, so a subscription that is neither in a fixed category nor linked to a Recurring item will still show. To hide it, link it to its Recurring item. Turn the switch off to see everything.
+
+**Pace line.** Cumulative spending this month against last month, lined up by day number, with a rough projection for the month's end.
+
+**What changed.** Cards that call out categories running hotter or cooling off compared with their recent monthly average, and merchants you have not paid in the past year.
+
+**Detail panels.** Click a category or merchant to open a 12-month history with the average and its top merchants.
+
+**Daily tab.** A month calendar where darker days mean more spending. Use the arrows to move between months (you cannot go past the current one). The header shows the month total and the daily average. Click a day to list its charges, and click it again to close the list. On a phone the calendar shows only the day numbers; touch a day for its amount. The tab follows the source picker and the constant-expense switch. With balances hidden, every amount is hidden too.
+
 ## Import your Amazon orders
 
 The Amazon tab under Spending shows what you bought behind each Amazon card charge. It is context only; it never changes Safety Margin, Left to Spend or any other figure.

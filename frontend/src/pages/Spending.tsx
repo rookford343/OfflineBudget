@@ -15,6 +15,7 @@ import { sortCategoryList, byName } from "../lib/selectOptions";
 import { drillIds } from "../lib/stackDrill";
 import AmazonTab from "./spending/AmazonTab";
 import WhatChanged from "./spending/WhatChanged";
+import DailyTab from "./spending/DailyTab";
 import PaceLine from "./spending/PaceLine";
 import HistoryPanel, { type HistoryTarget } from "./spending/HistoryPanel";
 
@@ -70,7 +71,7 @@ function formatAxisDollars(v: number): string {
 
 export default function Spending() {
   const [showHelp, setShowHelp] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "trends" | "merchants" | "flow" | "amazon">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "trends" | "daily" | "merchants" | "flow" | "amazon">("overview");
   // One history panel at a time; opening another replaces it.
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
@@ -527,7 +528,7 @@ export default function Spending() {
 
       {/* Tab switcher */}
       <div className="flex gap-1 border-b border-gray-200 dark:border-gray-700">
-        {(["overview", "trends", "merchants", "flow", "amazon"] as const).map((tab) => (
+        {(["overview", "trends", "daily", "merchants", "flow", "amazon"] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -1113,6 +1114,8 @@ export default function Spending() {
         </div>
       )}
 
+      {activeTab === "daily" && <DailyTab accountId={selectedAccountId ?? undefined} cardId={selectedCardId ?? undefined} variableOnly={hideConstant} />}
+
       {activeTab === "amazon" && <AmazonTab start={start} end={end} ct={ct} />}
 
       {activeTab === "flow" && (
@@ -1128,7 +1131,7 @@ export default function Spending() {
           <SankeyChart data={sankeyData} />
         </div>
       )}
-      {showHelp && <HelpPanel title="Spending Analysis" body={"Analyze your spending by category across any date range.\n\nOverview tab: budgeted vs. actual by category, split by checking vs. card.\nTrends tab: spending over a range you choose, split by checking vs. card.\nFlow tab: Sankey diagram showing income sources flowing into expense categories."} onClose={() => setShowHelp(false)} />}
+      {showHelp && <HelpPanel title="Spending Analysis" body={"Analyze your spending by category across any date range.\n\nOverview tab: budgeted vs. actual by category, split by checking vs. card.\nTrends tab: spending over a range you choose, split by checking vs. card.\nDaily tab: a calendar of each day's spending, darker means more. Click a day to see its charges.\nFlow tab: Sankey diagram showing income sources flowing into expense categories."} onClose={() => setShowHelp(false)} />}
       {renameTarget && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4"
              onClick={() => setRenameTarget(null)}>

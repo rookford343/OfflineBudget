@@ -1,0 +1,163 @@
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { spendingApi } from "../../api";
+import { fmt } from "../../lib/utils";
+import { maskMoneyText } from "../../lib/maskMoney";
+import { useBalancesHidden } from "../../store/balanceVisibility";
+import { calendarGrid, shade } from "../../lib/calendarGrid";
+
+interface Props {
+  accountId?: number;
+  cardId?: number;
+  variableOnly: boolean;
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
+const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+/**
+ * Month calendar of daily spending, each day shaded by how much was spent
+ * relative to the busiest day. Click a day to list its lines. Context only.
+ */
+export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
+  const hidden = useBalancesHidden();
+  const money = (v: number) => maskMoneyText(hidden, fmt(v));
+  const dark = document.documentElement.classList.contains("dark");
+  const accent = dark ? "#818cf8" : "#6366f1";
+
+  const now = new Date();
+  const curY = now.getFullYear();
+  const curM = now.getMonth() + 1;
+  const [ym, setYm] = useState({ y: curY, m: curM });
+  const [openDay, setOpenDay] = useState<number | null>(null);
+  const atCurrent = ym.y === curY && ym.m === curM;
+  const daysInMonth = new Date(ym.y, ym.m, 0).getDate();
+
+  const step = (delta: number) => {
+    if (delta > 0 && atCurrent) return;
+    const d = new Date(ym.y, ym.m - 1 + delta, 1);
+    setYm({ y: d.getFullYear(), m: d.getMonth() + 1 });
+    setOpenDay(null);
+  };
+
+  const { data: raw, isLoading, isError } = useQuery<any[]>({
+    queryKey: ["spending-daily", iso(ym.y, ym.m, 1), accountId, cardId, variableOnly],
+    queryFn: () => spendingApi.daily(iso(ym.y, ym.m, 1), iso(ym.y, ym.m, daysInMonth), accountId, cardId, variableOnly),
+  });
+
+  const stats = useMemo(() => {
+    const byDay = new Map<number, number>();
+    let total = 0;
+    let max = 0;
+    for (const r of raw ?? []) {
+      const v = parseFloat(r.total);
+      const day = parseInt(String(r.date).slice(8, 10), 10);
+      byDay.set(day, v);
+      total += v;
+      if (v > max) max = v;
+    }
+    // Average over days elapsed so far in the current month, else the full month.
+    const elapsed = atCurrent ? now.getDate() : daysInMonth;
+    return { byDay, total, max, avg: total / Math.max(1, elapsed) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raw, atCurrent, daysInMonth]);
+
+  const dayIso = openDay ? iso(ym.y, ym.m, openDay) : null;
+  const { data: lines = [], isLoading: linesLoading } = useQuery<any[]>({
+    queryKey: ["spending-daily-lines", dayIso, accountId, cardId, variableOnly],
+    queryFn: () => spendingApi.lineItems(dayIso!, dayIso!, accountId, cardId, 50, variableOnly),
+    enabled: !!dayIso,
+  });
+
+  const cells = calendarGrid(ym.y, ym.m);
+
+  return (
+    <div className="space-y-4" data-testid="daily-tab">
+      <div className="card">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <div className="flex items-center gap-1">
+            <button onClick={() => step(-1)} aria-label="Previous month" className="btn-ghost p-2 max-lg:min-h-[44px]">
+              <ChevronLeft size={18} />
+            </button>
+            <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8] min-w-[8.5rem] text-center">
+              {MONTHS[ym.m - 1]} {ym.y}
+            </h3>
+            <button onClick={() => step(1)} disabled={atCurrent} aria-label="Next month"
+              className="btn-ghost p-2 max-lg:min-h-[44px] disabled:opacity-30">
+              <ChevronRight size={18} />
+            </button>
+          </div>
+          <div className="text-right text-sm">
+            <div className="font-semibold tabular-nums text-gray-900 dark:text-[#c4ccd8]">{money(stats.total)}</div>
+            <div className="text-xs text-gray-500 dark:text-[#8f99a8] tabular-nums">{money(stats.avg)} / day{variableOnly ? " · variable only" : ""}</div>
+          </div>
+        </div>
+
+        {isLoading && <p className="py-6 text-center text-sm text-gray-400">Loading…</p>}
+        {isError && <p className="py-6 text-center text-sm text-gray-400">Couldn't load daily spending.</p>}
+
+        {raw && (
+          <div className="grid grid-cols-7 gap-1">
+            {WEEKDAYS.map((w, i) => (
+              <div key={i} className="text-center text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400 pb-1">{w}</div>
+            ))}
+            {cells.map((day, i) => {
+              if (day === null) return <div key={i} />;
+              const total = stats.byDay.get(day) ?? 0;
+              const s = shade(total, stats.max);
+              const isFuture = atCurrent && day > now.getDate();
+              const label = `${MONTHS[ym.m - 1]} ${day}: ${money(total)}`;
+              const selected = openDay === day;
+              const pct = Math.round(s * 70);
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={selected}
+                  disabled={isFuture}
+                  onClick={() => setOpenDay(selected ? null : day)}
+                  style={total > 0 ? { background: `color-mix(in srgb, ${accent} ${pct}%, transparent)` } : undefined}
+                  className={`aspect-square min-w-0 rounded-md border flex flex-col items-center justify-center text-xs leading-tight
+                    ${selected ? "border-indigo-500 ring-1 ring-indigo-500" : "border-gray-200 dark:border-gray-700"}
+                    ${isFuture ? "opacity-30" : ""}
+                    ${s > 0.8 ? "text-white" : "text-gray-800 dark:text-gray-100"}`}
+                >
+                  <span className="font-medium">{day}</span>
+                  {total > 0 && <span className="hidden sm:block text-[10px] tabular-nums">{money(total)}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {openDay !== null && (
+        <div className="card" data-testid="daily-lines">
+          <h4 className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-2">
+            {MONTHS[ym.m - 1]} {openDay}
+          </h4>
+          {linesLoading && <p className="text-sm text-gray-400">Loading…</p>}
+          {!linesLoading && lines.length === 0 && <p className="text-sm text-gray-400">No spending on this day.</p>}
+          <div className="space-y-1.5">
+            {lines.map((x: any, i: number) => (
+              <div key={i} className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="truncate text-gray-700 dark:text-gray-300" title={x.description}>
+                  <span className="text-gray-400 mr-1.5 text-xs tabular-nums">
+                    {new Date(x.date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                  </span>
+                  {x.description}
+                  <span className="ml-1.5 text-[10px] uppercase tracking-wide text-gray-400">{x.source === "card" ? "card" : "checking"}</span>
+                </span>
+                <span className="shrink-0 tabular-nums font-medium text-red-600 dark:text-red-400">{money(Math.abs(Number(x.amount)))}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
