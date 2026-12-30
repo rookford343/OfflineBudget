@@ -5,6 +5,8 @@ import { fmt } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
 import { calendarGrid, shade, yearMonths } from "../../lib/calendarGrid";
+import { dayCellTextColor } from "../../lib/spendingChartTheme";
+import { useIsDarkMode } from "../../store/theme";
 
 interface Props {
   year: number;
@@ -20,6 +22,7 @@ const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "
 
 /** Twelve small month grids for one year, all shaded on one shared scale. Context only. */
 export default function YearCalendar({ year, accent, accountId, cardId, variableOnly, onPick }: Props) {
+  const dark = useIsDarkMode();
   const hidden = useBalancesHidden();
   const money = (v: number) => maskMoneyText(hidden, fmt(v));
   const now = new Date();
@@ -70,9 +73,9 @@ export default function YearCalendar({ year, accent, accountId, cardId, variable
                   aria-label={label}
                   disabled={future}
                   onClick={() => onPick(month, day)}
-                  style={total > 0 ? { background: `color-mix(in srgb, ${accent} ${Math.round(s * 70)}%, transparent)` } : undefined}
+                  style={total > 0 ? { background: `color-mix(in srgb, ${accent} ${Math.round(s * 70)}%, transparent)`, color: dayCellTextColor(accent, s, dark) } : undefined}
                   className={`aspect-square min-w-0 rounded-sm border border-gray-200 dark:border-gray-700 text-[9px] leading-none flex items-center justify-center
-                    ${future ? "opacity-30" : ""} ${s > 0.8 ? "text-white" : "text-gray-800 dark:text-gray-100"}`}
+                    ${future ? "opacity-30" : ""} ${total > 0 ? "" : "text-gray-800 dark:text-gray-100"}`}
                 >
                   {day}
                 </button>

@@ -23,3 +23,35 @@ export function spendingChartTheme(dark: boolean) {
     tooltipBg: dark ? "#2a2f3d" : "#ffffff",
   };
 }
+
+const CARD_BG = { light: "#ffffff", dark: "#131c2e" }; // --c-card in index.css
+
+function rgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function luminance([r, g, b]: [number, number, number]): number {
+  const f = (c: number) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+
+function contrast(a: [number, number, number], b: [number, number, number]): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * Text color for a calendar day cell filled with `accent` at `shade` (0..1, scaled to
+ * the cells' 70% max mix) over the theme's card background: whichever of the theme
+ * module's light/dark text colors has the higher WCAG contrast against the blended fill.
+ */
+export function dayCellTextColor(accent: string, shade: number, dark: boolean): string {
+  const alpha = Math.round(Math.min(1, Math.max(0, shade)) * 70) / 100;
+  const bg = rgb(dark ? CARD_BG.dark : CARD_BG.light);
+  const fg = rgb(accent);
+  const fill = [0, 1, 2].map((i) => Math.round(fg[i]! * alpha + bg[i]! * (1 - alpha))) as [number, number, number];
+  const darkText = spendingChartTheme(false).text;
+  const lightText = spendingChartTheme(true).text;
+  return contrast(rgb(darkText), fill) >= contrast(rgb(lightText), fill) ? darkText : lightText;
+}

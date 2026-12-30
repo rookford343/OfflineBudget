@@ -6,7 +6,7 @@ import { fmt } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
 import { useIsDarkMode } from "../../store/theme";
-import { spendingChartTheme } from "../../lib/spendingChartTheme";
+import { dayCellTextColor, spendingChartTheme } from "../../lib/spendingChartTheme";
 import { calendarGrid, shade } from "../../lib/calendarGrid";
 import YearCalendar from "./YearCalendar";
 import DailyPatterns from "./DailyPatterns";
@@ -99,7 +99,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
           key={v}
           type="button"
           aria-pressed={view === v}
-          onClick={() => setView(v)}
+          onClick={() => { if (v === "year") setYear(ym.y); setView(v); }}
           className={`px-3 py-1.5 max-lg:min-h-[44px] capitalize ${view === v ? "bg-indigo-600 text-white" : "text-gray-700 dark:text-[#c4ccd8] hover:bg-gray-50 dark:hover:bg-[#2a2f3d]"}`}
         >
           {v}
@@ -199,11 +199,11 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
                   aria-pressed={selected}
                   disabled={isFuture}
                   onClick={() => setOpenDay(selected ? null : day)}
-                  style={total > 0 ? { background: `color-mix(in srgb, ${accent} ${pct}%, transparent)` } : undefined}
+                  style={total > 0 ? { background: `color-mix(in srgb, ${accent} ${pct}%, transparent)`, color: dayCellTextColor(accent, s, dark) } : undefined}
                   className={`aspect-square min-w-0 rounded-md border flex flex-col items-center justify-center text-xs leading-tight
                     ${selected ? "border-indigo-500 ring-1 ring-indigo-500" : "border-gray-200 dark:border-gray-700"}
                     ${isFuture ? "opacity-30" : ""}
-                    ${s > 0.8 ? "text-white" : "text-gray-800 dark:text-gray-100"}`}
+                    ${total > 0 ? "" : "text-gray-800 dark:text-gray-100"}`}
                 >
                   <span className="font-medium">{day}</span>
                   {total > 0 && <span className="hidden sm:block text-xs tabular-nums">{money(total)}</span>}

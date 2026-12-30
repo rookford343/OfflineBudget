@@ -27,10 +27,10 @@ function Bars({ rows, color }: { rows: { key: string; label: string; share: numb
       {rows.map((r) => (
         <div key={r.key} className="flex items-center gap-2 text-xs">
           <span className="w-14 shrink-0 text-gray-700 dark:text-[#c4ccd8]">{r.label}</span>
-          <div className="flex-1 h-3 rounded bg-gray-100 dark:bg-[#2a2f3d] overflow-hidden">
+          <div className="flex-1 min-w-0 h-3 rounded bg-gray-100 dark:bg-[#2a2f3d] overflow-hidden">
             <div className="h-full rounded" style={{ width: `${Math.round(r.share * 100)}%`, background: color }} />
           </div>
-          <span className="w-24 shrink-0 text-right tabular-nums text-gray-700 dark:text-[#c4ccd8]">
+          <span className="min-w-[6rem] whitespace-nowrap shrink-0 text-right tabular-nums text-gray-700 dark:text-[#c4ccd8]">
             {Math.round(r.share * 100)}% · {r.big}{r.extra ? ` · ${r.extra}` : ""}
           </span>
         </div>
