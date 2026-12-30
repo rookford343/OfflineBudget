@@ -346,6 +346,10 @@ def _matches_schedule(item: models.RecurringItem, d: date) -> bool:
     """Does d fall on this item's schedule pattern? Ignores start_date/end_date
     as bounds (weekly/biweekly still use start_date as the cadence anchor,
     stepping backward as well as forward) and is_active; _fires_on adds those."""
+    # Seasonal bills (active_months): the ONE place the season is enforced.
+    # Every consumer that asks "does this item fire on d" goes through here.
+    if not models.active_in_month(item, d.month):
+        return False
     frequency = getattr(item, "frequency", None)
     if frequency == models.RecurringFrequency.weekly:
         return (d - item.start_date).days % 7 == 0
@@ -459,7 +463,10 @@ def is_card_bill_in_month(item: models.RecurringItem, month: date) -> bool:
     biweekly items always (budget_snapshot counts each weekly/biweekly
     occurrence since 2026-11, so the Safety Margin walk must leave those out
     of the payoff too), yearly items in their own month, quarterly items
-    every third month from month_of_year."""
+    every third month from month_of_year. A seasonal item (active_months)
+    is on the list only in its active months."""
+    if not models.active_in_month(item, month.month):
+        return False
     if item.frequency in (
         models.RecurringFrequency.monthly,
         models.RecurringFrequency.weekly,

@@ -4,7 +4,7 @@ real rows when it is accepted.
 Kept out of routers/scenarios.py because commit, uncommit and impact are
 business logic with real failure modes worth testing without HTTP in the way.
 """
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -532,8 +532,9 @@ def _total_monthly_commitments(
     for item in items + [i for i in extra_items if i.type == models.RecurringType.expense]:
         delta = delta_by_item_id.get(item.id)
         if delta:
-            item = SimpleNamespace(amount=item.amount + delta, frequency=item.frequency)
-        total += monthly_equivalent(item)
+            item = SimpleNamespace(amount=item.amount + delta, frequency=item.frequency,
+                                   active_months=getattr(item, "active_months", None))
+        total += monthly_equivalent(item, date.today().month)
     return total
 
 

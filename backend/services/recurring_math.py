@@ -28,8 +28,15 @@ def bill_variance(actual: Decimal, projected: Decimal) -> Decimal:
     return actual - projected
 
 
-def monthly_equivalent(item) -> Decimal:
+def monthly_equivalent(item, month: int | None = None) -> Decimal:
     """`item` is any object with `.amount` and `.frequency` -- a real
-    RecurringItem or a transient one built from a scenario proposal."""
+    RecurringItem or a transient one built from a scenario proposal.
+
+    `month` (1-12) names the calendar month the figure is for. A seasonal
+    item (active_months) is 0 in an off month and its normal figure in an
+    active one -- deliberately NOT a smoothed average over the year. With no
+    month the seasonal rule is not applied."""
+    if month is not None and not models.active_in_month(item, month):
+        return Decimal("0.00")
     factor = MONTHLY_FACTOR.get(item.frequency, Decimal(1))
     return (item.amount * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

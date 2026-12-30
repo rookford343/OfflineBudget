@@ -76,6 +76,8 @@ def bills_to_confirm(db: Session, user_id: int, today: date) -> list[schemas.Bil
         due_date = _next_occurrence_on_or_after(item.day_of_month, statement_date + timedelta(days=1))
         if not (statement_date - timedelta(days=1) <= today <= due_date):
             continue
+        if not models.active_in_month(item, due_date.month):
+            continue  # seasonal bill (active_months): nothing due this month
 
         already_confirmed = db.query(models.BillAmountOverride).filter(
             models.BillAmountOverride.user_id == user_id,

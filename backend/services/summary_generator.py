@@ -282,6 +282,8 @@ def _next_fire_date(item: models.RecurringItem, today: date, days_ahead: int = 7
             continue
         if item.end_date and item.end_date < d:
             continue
+        if not models.active_in_month(item, d.month):
+            continue  # seasonal bill (active_months) is off this month
         if item.frequency == models.RecurringFrequency.weekly:
             if (d - item.start_date).days % 7 == 0:
                 return d

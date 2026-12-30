@@ -401,6 +401,9 @@ def upgrade_schema():
         # correct default is NULL -- no row has a scheduled change yet.
         "ALTER TABLE recurring_items ADD COLUMN pending_amount NUMERIC(14,2)",
         "ALTER TABLE recurring_items ADD COLUMN pending_amount_effective_date DATE",
+        # Seasonal recurring bills -- see models.RecurringItem.active_months.
+        # NULL (every month) is every existing row's correct value.
+        "ALTER TABLE recurring_items ADD COLUMN active_months VARCHAR(32)",
         # Amazon order-history item department (see models.AmazonOrderItem).
         # Already present once rebuild_amazon_tables_if_old has rebuilt the
         # table; then this fails as a duplicate column and is skipped.

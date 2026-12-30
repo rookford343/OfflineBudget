@@ -22,6 +22,8 @@ def _fuzzy_match_cc_ri(
 
 
 def _fires_this_month(item: models.RecurringItem, month: int) -> bool:
+    if not models.active_in_month(item, month):
+        return False  # seasonal bill (active_months) is off this month
     if item.frequency == models.RecurringFrequency.yearly:
         if item.month_of_year and item.month_of_year != month:
             return False

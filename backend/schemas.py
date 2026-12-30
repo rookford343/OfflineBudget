@@ -315,6 +315,19 @@ class HouseholdMemberOut(BaseModel):
 
 # ── Recurring Items ───────────────────────────────────────────────────────────
 
+def _normalize_active_months(v):
+    """None stays None; otherwise 1-12, deduped, sorted; empty is an error;
+    all twelve means "every month" and is stored as None."""
+    if v is None:
+        return None
+    if not v:
+        raise ValueError("active_months must not be empty (use null for every month)")
+    if any(not isinstance(m, int) or isinstance(m, bool) or not (1 <= m <= 12) for m in v):
+        raise ValueError("active_months entries must be integers 1-12")
+    months = sorted(set(v))
+    return None if len(months) == 12 else months
+
+
 class RecurringCreate(BaseModel):
     name: str
     amount: Decimal
@@ -326,6 +339,8 @@ class RecurringCreate(BaseModel):
     card_id: Optional[int] = None
     day_of_month: int  # 1-31; 0 = last day
     month_of_year: Optional[int] = None  # 1-12 for yearly items
+    # Seasonal bills: the months the item runs in (null = every month).
+    active_months: Optional[list[int]] = None
     start_date: date
     end_date: Optional[date] = None
     notes: Optional[str] = None
@@ -340,6 +355,11 @@ class RecurringCreate(BaseModel):
     # months before it takes effect. Both-or-neither, enforced below.
     pending_amount: Optional[Decimal] = None
     pending_amount_effective_date: Optional[date] = None
+
+    @field_validator("active_months")
+    @classmethod
+    def validate_active_months(cls, v):
+        return _normalize_active_months(v)
 
     @field_validator("day_of_month")
     @classmethod
@@ -390,6 +410,7 @@ class RecurringUpdate(BaseModel):
     card_id: Optional[int] = None
     day_of_month: Optional[int] = None
     month_of_year: Optional[int] = None
+    active_months: Optional[list[int]] = None  # explicit null clears the season
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     is_active: Optional[bool] = None
@@ -401,6 +422,11 @@ class RecurringUpdate(BaseModel):
     is_essential: Optional[bool] = None
     pending_amount: Optional[Decimal] = None
     pending_amount_effective_date: Optional[date] = None
+
+    @field_validator("active_months")
+    @classmethod
+    def validate_active_months(cls, v):
+        return _normalize_active_months(v)
 
     @field_validator("statement_day")
     @classmethod
@@ -423,6 +449,8 @@ class RecurringOut(BaseModel):
     frequency: RecurringFrequency
     day_of_month: int
     month_of_year: Optional[int]
+    # Stored as "4,5,...,11" (models.RecurringItem.active_months); null = every month.
+    active_months: Optional[list[int]] = None
     start_date: date
     end_date: Optional[date]
     is_active: bool
@@ -434,6 +462,13 @@ class RecurringOut(BaseModel):
     is_essential: bool = True
     pending_amount: Optional[Decimal] = None
     pending_amount_effective_date: Optional[date] = None
+
+    @field_validator("active_months", mode="before")
+    @classmethod
+    def _active_months_from_column(cls, v):
+        if isinstance(v, str):
+            return sorted(int(m) for m in v.split(",") if m.strip())
+        return v
 
 
 class UpcomingBillOut(BaseModel):

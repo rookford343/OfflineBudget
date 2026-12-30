@@ -62,6 +62,35 @@ class RecurringFrequency(str, PyEnum):
     biweekly = "biweekly"
 
 
+# Seasonal recurring bills: RecurringItem.active_months is stored as a compact
+# comma-separated string of month numbers ("4,5,6,7,8,9,10,11"); NULL means
+# every month. A string (not a 12-bit int) so the live DB stays readable.
+def parse_active_months(raw) -> frozenset[int] | None:
+    """The set of active month numbers, or None when the item runs all year."""
+    if not raw or not isinstance(raw, str):
+        return None
+    return frozenset(int(m) for m in raw.split(",") if m.strip())
+
+
+def encode_active_months(months) -> str | None:
+    """Sorted, deduped months -> the stored string; None or all 12 -> NULL."""
+    if months is None:
+        return None
+    unique = sorted(set(int(m) for m in months))
+    if len(unique) == 12:
+        return None
+    return ",".join(str(m) for m in unique)
+
+
+def active_in_month(item, month: int) -> bool:
+    """Does the item run in calendar month `month` (1-12)? Works on a
+    RecurringItem or any stand-in object; one with no active_months runs always."""
+    raw = getattr(item, "active_months", None)
+    if not raw or not isinstance(raw, str):
+        return True
+    return str(month) in raw.split(",")
+
+
 class VerificationFeature(str, PyEnum):
     forecast = "forecast"
     transactions = "transactions"
@@ -416,6 +445,10 @@ class RecurringItem(Base):
     day_of_month: Mapped[int] = mapped_column(Integer, nullable=False)
     # 1-12 for yearly items: which month to fire in
     month_of_year: Mapped[int | None] = mapped_column(Integer)
+    # Seasonal bills: comma-separated month numbers the item runs in, e.g.
+    # "4,5,6,7,8,9,10,11" for lawn care. NULL = every month. Enforced in
+    # forecast_engine._matches_schedule (see models.active_in_month).
+    active_months: Mapped[str | None] = mapped_column(String(32))
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date | None] = mapped_column(Date)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

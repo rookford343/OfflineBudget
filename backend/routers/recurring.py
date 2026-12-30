@@ -54,7 +54,9 @@ def create_recurring(
     _assert_account_owned(db, user.id, body.account_id)
     if body.owner_id is not None:
         owned_or_404(db, models.HouseholdMember, body.owner_id, user.id, "Household member not found")
-    item = models.RecurringItem(user_id=user.id, **body.model_dump())
+    data = body.model_dump()
+    data["active_months"] = models.encode_active_months(data["active_months"])
+    item = models.RecurringItem(user_id=user.id, **data)
     db.add(item)
     db.commit()
     db.refresh(item)
@@ -215,7 +217,7 @@ def get_breakdown(
         })
 
     for item in items:
-        monthly = _monthly_equivalent(item)
+        monthly = _monthly_equivalent(item, today.month)
         out = schemas.RecurringBreakdownItem(
             id=item.id, name=item.name, amount=item.amount, type=item.type,
             frequency=item.frequency, monthly_equivalent=monthly,
@@ -368,7 +370,7 @@ def get_breakdown(
     inactive = [
         schemas.RecurringBreakdownItem(
             id=i.id, name=i.name, amount=i.amount, type=i.type, frequency=i.frequency,
-            monthly_equivalent=_monthly_equivalent(i), end_date=i.end_date,
+            monthly_equivalent=_monthly_equivalent(i, today.month), end_date=i.end_date,
             months_remaining=_months_until(today, i.end_date) if i.end_date else None,
         )
         for i in sorted((i for i in all_items if not i.is_active), key=lambda i: i.name.lower())
@@ -404,7 +406,11 @@ def get_contingency(
         models.RecurringItem.is_active == True,
     ).all()
 
-    essential_monthly = Decimal("0")
+    today = date.today()
+    # The floor covers the NEXT three calendar months, so a seasonal bill
+    # (active_months) counts only in the months it actually runs.
+    floor_months = [((today.month - 1 + k) % 12) + 1 for k in range(3)]
+    essential_floor = Decimal("0")
     cut_list: list[schemas.ContingencyCutItem] = []
     for item in items:
         # Only type == expense counts, same exclusion get_breakdown uses --
@@ -412,18 +418,17 @@ def get_contingency(
         # charges already counted elsewhere and would double-count them.
         if item.type != models.RecurringType.expense:
             continue
-        monthly = _monthly_equivalent(item)
+        monthly = _monthly_equivalent(item, today.month)
         if item.is_essential:
-            essential_monthly += monthly
+            essential_floor += sum((_monthly_equivalent(item, m) for m in floor_months), Decimal("0"))
         else:
             cut_list.append(schemas.ContingencyCutItem(
                 id=item.id, name=item.name, monthly_equivalent=monthly,
                 is_paused=item.contingency_paused_at is not None,
             ))
 
-    today = date.today()
-    essential_monthly += budget_allocation_total(db, user.id, "Groceries", today.year, today.month)
-    floor = (essential_monthly * 3).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    groceries = budget_allocation_total(db, user.id, "Groceries", today.year, today.month)
+    floor = (essential_floor + groceries * 3).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     emergency_fund_balance = _emergency_fund_balance(db, user.id).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP,
@@ -603,6 +608,8 @@ def update_recurring(
     # it's later flipped back to non-essential.
     if updates.get("is_essential") is True:
         updates["contingency_paused_at"] = None
+    if "active_months" in updates:
+        updates["active_months"] = models.encode_active_months(updates["active_months"])
     for field, value in updates.items():
         setattr(item, field, value)
     db.commit()
