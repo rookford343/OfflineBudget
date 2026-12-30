@@ -176,3 +176,64 @@ def month_insights(
         new_merchants=_new_merchants(db, user_id, year, month, month_rows, **filters),
         largest=largest,
     )
+
+
+@dataclass
+class History:
+    months: list[tuple[str, Decimal]]  # (YYYY-MM, net total), oldest first, zero filled
+    average: Decimal | None  # full months only; None when there are none
+    top: list[tuple[str, Decimal, int]] | None = None
+    recent: list | None = None  # ClassifiedRows, newest first
+
+
+MIN_HISTORY_WINDOW, MAX_HISTORY_WINDOW = 1, 24
+TOP_MERCHANTS, RECENT_CHARGES = 5, 10
+
+
+def clamp_months(months: int) -> int:
+    return max(MIN_HISTORY_WINDOW, min(MAX_HISTORY_WINDOW, months))
+
+
+def _window(months: int, today: date) -> tuple[date, date]:
+    first = _shift_month(today.year, today.month, -(months - 1))
+    return date(first[0], first[1], 1), _month_bounds(today.year, today.month)[1]
+
+
+def _month_series(rows, months: int, today: date) -> tuple[list[tuple[str, Decimal]], Decimal | None]:
+    totals: defaultdict[tuple[int, int], Decimal] = defaultdict(Decimal)
+    for r in rows:
+        totals[(r.row.date.year, r.row.date.month)] += r.verdict.amount
+    keys = [_shift_month(today.year, today.month, -i) for i in range(months - 1, -1, -1)]
+    series = [(f"{y:04d}-{m:02d}", totals.get((y, m), ZERO)) for y, m in keys]
+    full = [total for _, total in series[:-1]]  # the current month is still in progress
+    return series, (sum(full, ZERO) / len(full) if full else None)
+
+
+def category_history(
+    db: Session, user_id: int, category_ids: list[int], months: int, today: date, **filters,
+) -> History:
+    """Monthly net spend for a category set (a parent plus its children), the
+    average of its full months, and its top merchants over the window."""
+    from backend.services.spending_helpers import merchant_totals
+
+    months = clamp_months(months)
+    start, end = _window(months, today)
+    wanted = set(category_ids)
+    rows = [r for r in spend_rows(db, user_id, start, end, **filters) if r.category_id in wanted]
+    series, average = _month_series(rows, months, today)
+    top = merchant_totals(db, user_id, start, end, category_ids=category_ids, limit=TOP_MERCHANTS, **filters)
+    return History(months=series, average=average, top=top)
+
+
+def merchant_history(
+    db: Session, user_id: int, name: str, months: int, today: date, **filters,
+) -> History:
+    """Monthly net spend for one merchant (matched on its display name), the
+    average of its full months, and its last charges."""
+    months = clamp_months(months)
+    start, end = _window(months, today)
+    alias_map = build_alias_map(db, user_id)
+    rows = [r for r in spend_rows(db, user_id, start, end, **filters) if _merchant_key(r, alias_map) == name]
+    series, average = _month_series(rows, months, today)
+    charges = sorted((r for r in rows if r.verdict.amount > 0), key=lambda r: r.row.date, reverse=True)
+    return History(months=series, average=average, recent=charges[:RECENT_CHARGES])

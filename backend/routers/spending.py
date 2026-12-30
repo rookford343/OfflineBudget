@@ -11,7 +11,7 @@ from backend.dependencies import get_db, get_current_user
 from backend.services.spending_helpers import merchant_totals
 from backend.services.real_spend import ClassifiedRow, classified_rows
 from backend.services.spending_variable import spend_rows
-from backend.services.spending_insights import daily_totals, month_insights
+from backend.services.spending_insights import category_history, daily_totals, merchant_history, month_insights
 from backend.services.summary_generator import generate_monthly_digest, generate_weekly_digest
 from backend.services.budget_snapshot import compute_budget_snapshot
 from backend.services.recent_activity import get_recent_activity
@@ -194,6 +194,60 @@ def spending_insights(
         new_merchants=[schemas.MerchantSpendingEntry(name=n, total=t, count=c) for n, t, c in result.new_merchants],
         largest=_line_item(result.largest) if result.largest is not None else None,
     )
+
+
+def _history_response(name: str, h) -> schemas.SpendingHistory:
+    return schemas.SpendingHistory(
+        name=name,
+        months=[schemas.HistoryMonth(month=m, total=t) for m, t in h.months],
+        average=h.average,
+        top=None if h.top is None else [schemas.MerchantSpendingEntry(name=n, total=t, count=c) for n, t, c in h.top],
+        recent=None if h.recent is None else [_line_item(r) for r in h.recent],
+    )
+
+
+@router.get("/category-history", response_model=schemas.SpendingHistory)
+def spending_category_history(
+    category_id: int,
+    months: int = 12,
+    account_id: Optional[int] = None,
+    card_id: Optional[int] = None,
+    variable_only: bool = False,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    """Month-by-month spend for one category (a parent includes its children).
+    A category that is not the caller's is 404. Context only."""
+    category = db.query(models.Category).filter(
+        models.Category.id == category_id, models.Category.user_id == user.id).first()
+    if category is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    ids = [category.id] + [
+        cid for (cid,) in db.query(models.Category.id).filter(
+            models.Category.parent_id == category.id, models.Category.user_id == user.id)
+    ]
+    h = category_history(
+        db, user.id, ids, months, _today(),
+        account_id=account_id, card_id=card_id, variable_only=variable_only)
+    return _history_response(category.name, h)
+
+
+@router.get("/merchant-history", response_model=schemas.SpendingHistory)
+def spending_merchant_history(
+    name: str = Query(..., min_length=1, max_length=200),
+    months: int = 12,
+    account_id: Optional[int] = None,
+    card_id: Optional[int] = None,
+    variable_only: bool = False,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    """Month-by-month spend for one merchant, matched on its display name, with
+    its last charges. Context only."""
+    h = merchant_history(
+        db, user.id, name, months, _today(),
+        account_id=account_id, card_id=card_id, variable_only=variable_only)
+    return _history_response(name, h)
 
 
 @router.get("/recent", response_model=list[schemas.RecentActivityItem])

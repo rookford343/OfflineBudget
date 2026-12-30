@@ -2231,6 +2231,21 @@ class SpendingInsights(BaseModel):
     largest: Optional[SpendingLineItem] = None
 
 
+class HistoryMonth(BaseModel):
+    month: str  # "YYYY-MM"
+    total: Decimal
+
+
+class SpendingHistory(BaseModel):
+    """Twelve-month history for one category (fills `top`) or one merchant
+    (fills `recent`). Context only."""
+    name: str
+    months: list[HistoryMonth]
+    average: Optional[Decimal] = None  # full months only
+    top: Optional[list[MerchantSpendingEntry]] = None
+    recent: Optional[list[SpendingLineItem]] = None
+
+
 class RecentActivityItem(BaseModel):
     """One row for the Dashboard's 'Recent transactions' card -- a newest-
     first merge of checking + card activity. Same transfer/card-payoff

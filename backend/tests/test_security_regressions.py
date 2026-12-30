@@ -47,6 +47,8 @@ now refuses or neutralizes it.
   - spa static traversal: encoded and raw ../ paths never read files outside the
     frontend dist directory (.env, the database, source, pyproject), nor
     through a symlink inside it that points outside.
+  - category history foreign category: /spending/category-history for another user's
+    category is 404 and never echoes its name; the caller's own category reads.
   - cors foreign origin: a preflight from an origin not in ALLOWED_ORIGINS gets no
     Access-Control-Allow-Origin header.
   - scheduler gate: with SCHEDULER_ENABLED off (the default) the app never starts the
@@ -2034,3 +2036,33 @@ def test_amazon_untyped_list_and_count_are_owner_scoped(db_session, test_user):
     assert client.get("/amazon/items/untyped/count").json() == {"count": 1}
     assert client.get("/amazon/items/untyped", params={"member_id": theirs.id}).status_code == 404
     assert client.get("/amazon/items/untyped/count", params={"member_id": theirs.id}).status_code == 404
+
+
+def test_category_history_foreign_category_404(db_session, test_user, monkeypatch):
+    """/spending/category-history for another user's category is 404, never its
+    name, history or merchants; the caller's own category still reads."""
+    from datetime import date
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend import models
+    from backend.dependencies import get_current_user, get_db
+    from backend.routers import spending as spending_router
+
+    stranger = models.User(username="hist-stranger", hashed_password="x", display_name="S")
+    db_session.add(stranger)
+    db_session.flush()
+    theirs = models.Category(user_id=stranger.id, name="Secret", type=models.CategoryType.expense)
+    mine = models.Category(user_id=test_user.id, name="Mine", type=models.CategoryType.expense)
+    db_session.add_all([theirs, mine])
+    db_session.commit()
+    monkeypatch.setattr(spending_router, "_today", lambda: date(2026, 11, 15))
+    app = FastAPI()
+    app.include_router(spending_router.router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    client = TestClient(app)
+
+    refused = client.get("/spending/category-history", params={"category_id": theirs.id})
+    assert refused.status_code == 404
+    assert "Secret" not in refused.text
+    assert client.get("/spending/category-history", params={"category_id": mine.id}).status_code == 200
