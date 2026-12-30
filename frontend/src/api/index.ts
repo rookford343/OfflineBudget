@@ -272,6 +272,10 @@ export const spendingApi = {
     api.get("/spending/daily", { params: { start, end, account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
   insights: (year: number, month: number, accountId?: number, cardId?: number, variableOnly?: boolean) =>
     api.get("/spending/insights", { params: { year, month, account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
+  categoryHistory: (categoryId: number, accountId?: number, cardId?: number, variableOnly?: boolean, months = 12) =>
+    api.get("/spending/category-history", { params: { category_id: categoryId, account_id: accountId, card_id: cardId, variable_only: variableOnly, months } }).then((r) => r.data),
+  merchantHistory: (name: string, accountId?: number, cardId?: number, variableOnly?: boolean, months = 12) =>
+    api.get("/spending/merchant-history", { params: { name, account_id: accountId, card_id: cardId, variable_only: variableOnly, months } }).then((r) => r.data),
   recent: (limit = 10) =>
     api.get("/spending/recent", { params: { limit } }).then((r) => r.data),
   taxEstimate: (year: number) => api.get("/spending/tax-estimate", { params: { year } }).then((r) => r.data),

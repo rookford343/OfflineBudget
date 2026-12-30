@@ -9,13 +9,14 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, ReferenceLine,
   Sector,
 } from "recharts";
-import { ChevronDown, ChevronRight, HelpCircle, Pencil, X } from "lucide-react";
+import { ChevronDown, ChevronRight, HelpCircle, History, Pencil, X } from "lucide-react";
 import HelpPanel from "../components/HelpPanel";
 import { sortCategoryList, byName } from "../lib/selectOptions";
 import { drillIds } from "../lib/stackDrill";
 import AmazonTab from "./spending/AmazonTab";
 import WhatChanged from "./spending/WhatChanged";
 import PaceLine from "./spending/PaceLine";
+import HistoryPanel, { type HistoryTarget } from "./spending/HistoryPanel";
 
 const HIDE_CONSTANT_KEY = "spending.hideConstant";
 function loadHideConstant(): boolean {
@@ -70,6 +71,8 @@ function formatAxisDollars(v: number): string {
 export default function Spending() {
   const [showHelp, setShowHelp] = useState(false);
   const [activeTab, setActiveTab] = useState<"overview" | "trends" | "merchants" | "flow" | "amazon">("overview");
+  // One history panel at a time; opening another replaces it.
+  const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const qc = useQueryClient();
@@ -584,6 +587,10 @@ export default function Spending() {
 
       {activeTab === "overview" && heroOverview && (
         <>
+          {historyTarget && (
+            <HistoryPanel target={historyTarget} accountId={selectedAccountId ?? undefined} cardId={selectedCardId ?? undefined}
+              variableOnly={hideConstant} onClose={() => setHistoryTarget(null)} />
+          )}
           <WhatChanged accountId={selectedAccountId} cardId={selectedCardId} variableOnly={hideConstant} />
           <PaceLine accountId={selectedAccountId} cardId={selectedCardId} variableOnly={hideConstant} />
 
@@ -793,8 +800,8 @@ export default function Spending() {
                     const on = visibleCatIds.has(cat.id);
                     const catAvg = on ? visibleCatAverages.get(cat.id) ?? null : null;
                     return (
+                      <span key={cat.id} className="inline-flex items-center gap-0.5">
                       <button
-                        key={cat.id}
                         onClick={() => toggleCat(cat.id)}
                         aria-label={`${catFilter === null ? "Show only" : on ? "Hide" : "Add"} ${cat.name}${catAvg !== null ? `, average ${fmt(catAvg)} per month` : ""}`}
                         title={catFilter === null ? `Show only ${cat.name}` : on ? `Hide ${cat.name}` : `Add ${cat.name}`}
@@ -809,6 +816,17 @@ export default function Spending() {
                         {cat.name}
                         {catAvg !== null && <span className="opacity-75 font-normal">avg {fmt(catAvg)}/mo</span>}
                       </button>
+                      {cat.id > 0 && (
+                        <button
+                          onClick={() => setHistoryTarget({ kind: "category", id: cat.id, name: cat.name })}
+                          aria-label={`Show ${cat.name} history`}
+                          title={`Show ${cat.name} history`}
+                          className="p-1 text-gray-400 hover:text-indigo-500 dark:hover:text-indigo-300"
+                        >
+                          <History size={13} />
+                        </button>
+                      )}
+                      </span>
                     );
                   })}
                   {catFilter !== null && (
@@ -928,7 +946,9 @@ export default function Spending() {
                   return (
                     <div key={m.name}>
                       <div className="flex items-baseline justify-between gap-3 text-sm">
-                        <span className="truncate text-gray-700 dark:text-gray-300">{m.name}</span>
+                        <button type="button" onClick={() => setHistoryTarget({ kind: "merchant", name: m.name })}
+                          aria-label={`Show ${m.name} history`}
+                          className="truncate text-left text-gray-700 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline">{m.name}</button>
                         <span className="shrink-0 tabular-nums font-medium text-gray-900 dark:text-gray-100">
                           {fmt(m.total)}
                           <span className="ml-1.5 text-xs font-normal text-gray-400">{m.count}x</span>
@@ -971,9 +991,17 @@ export default function Spending() {
                     <div className="flex items-baseline justify-between gap-3 mb-1">
                       <div className="flex items-center gap-2 min-w-0">
                         <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: cat.color }} />
-                        <span className="text-sm font-medium text-gray-900 dark:text-[#c4ccd8] truncate">
-                          {cat.category_name}
-                        </span>
+                        {cat.category_id > 0 ? (
+                          <button type="button" onClick={() => setHistoryTarget({ kind: "category", id: cat.category_id, name: cat.category_name })}
+                            aria-label={`Show ${cat.category_name} history`}
+                            className="text-sm font-medium text-gray-900 dark:text-[#c4ccd8] truncate text-left hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline">
+                            {cat.category_name}
+                          </button>
+                        ) : (
+                          <span className="text-sm font-medium text-gray-900 dark:text-[#c4ccd8] truncate">
+                            {cat.category_name}
+                          </span>
+                        )}
                         {cat.group && (
                           <span className="text-[10px] uppercase tracking-wide text-gray-400 dark:text-[#949daf] shrink-0">
                             {cat.group}
@@ -1004,6 +1032,10 @@ export default function Spending() {
 
       {activeTab === "merchants" && (
         <div className="space-y-4">
+          {historyTarget && (
+            <HistoryPanel target={historyTarget} accountId={selectedAccountId ?? undefined} cardId={selectedCardId ?? undefined}
+              variableOnly={hideConstant} onClose={() => setHistoryTarget(null)} />
+          )}
           {merchantLoading && <div className="text-center py-8 text-gray-400 text-sm">Loading…</div>}
           {!merchantLoading && merchantData.length === 0 && (
             <div className="card text-center py-8 text-gray-400">No spending data for this range.</div>
@@ -1052,12 +1084,14 @@ export default function Spending() {
                             <div className="relative">
                               <div className="absolute inset-0 bg-indigo-50 dark:bg-indigo-900/20 rounded" style={{ width: `${pct}%` }} />
                               <span className="relative inline-flex items-center gap-1.5">
-                                {m.name}
+                                <button type="button" onClick={() => setHistoryTarget({ kind: "merchant", name: m.name })}
+                                  aria-label={`Show ${m.name} history`}
+                                  className="text-left hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline">{m.name}</button>
                                 {/* Names are auto-grouped from raw bank descriptors, and the
                                     heuristics will get some wrong. Renaming here is what keeps a
                                     bad grouping visible and fixable instead of quietly wrong. */}
                                 <button
-                                  onClick={() => { setRenameTarget(m.name); setRenameValue(m.name); }}
+                                  onClick={(e) => { e.stopPropagation(); setRenameTarget(m.name); setRenameValue(m.name); }}
                                   className="max-lg:opacity-100 max-lg:p-3 lg:opacity-0 lg:group-hover:opacity-100 text-gray-300 hover:text-indigo-500 transition-opacity"
                                   title="Rename or merge this merchant"
                                 >

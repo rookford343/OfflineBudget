@@ -62,3 +62,9 @@ export function paceLabel(
   if (spentSoFar === 0) return { text: "No spending yet", tone: "neutral" };
   return null;
 }
+
+/** Whole-percent difference of `current` from `average`; null when there is no usable average. */
+export function vsAveragePct(current: number, average: number | null): number | null {
+  if (average === null || average === 0) return null;
+  return Math.round(((current - average) / average) * 100);
+}

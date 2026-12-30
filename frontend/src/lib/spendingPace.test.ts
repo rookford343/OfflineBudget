@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cumulative, pacePoints, paceLabel, projection } from "./spendingPace";
+import { cumulative, pacePoints, paceLabel, vsAveragePct, projection } from "./spendingPace";
 
 function month(year: number, m: number, days: number, each = 1) {
   return Array.from({ length: days }, (_, i) => ({
@@ -67,5 +67,18 @@ describe("paceLabel", () => {
     expect(paceLabel(300, less)).toEqual({ text: less.label, tone: "less" });
     const more = projection(300, 10, 30, 800, "Nov")!;
     expect(paceLabel(300, more)?.tone).toBe("more");
+  });
+});
+
+describe("vsAveragePct", () => {
+  test("rounds percent above average", () => {
+    expect(vsAveragePct(846, 612)).toBe(38);
+  });
+  test("negative when below", () => {
+    expect(vsAveragePct(300, 400)).toBe(-25);
+  });
+  test("null without a usable average", () => {
+    expect(vsAveragePct(5, null)).toBeNull();
+    expect(vsAveragePct(5, 0)).toBeNull();
   });
 });
