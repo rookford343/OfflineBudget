@@ -397,11 +397,9 @@ export default function Recurring() {
       list,
     );
     const monthlyFirst = items
-      .filter((i: any) => i.frequency === "monthly" || i.frequency === "weekly" || i.frequency === "biweekly")
-      .sort((a: any, b: any) => a.day_of_month - b.day_of_month);
+      .filter((i: any) => i.frequency === "monthly" || i.frequency === "weekly" || i.frequency === "biweekly");
     const periodic = items
-      .filter((i: any) => i.frequency === "quarterly" || i.frequency === "yearly")
-      .sort((a: any, b: any) => a.day_of_month - b.day_of_month);
+      .filter((i: any) => i.frequency === "quarterly" || i.frequency === "yearly");
     return (
       <>
         {groups.map((g) => {

@@ -76,40 +76,77 @@ def test_patch_sets_recurring_group(client, db_session):
     assert resp.json()["recurring_group"] is False
 
 
-def test_patch_recurring_group_on_child_rejected(client, db_session):
+def test_patch_recurring_group_on_child_allowed(client, db_session):
     tc, user, *_ = client
-    parent = _cat(db_session, user, name="Home")
-    child = _cat(db_session, user, name="Utilities", parent_id=parent.id)
+    parent = _cat(db_session, user, name="Wants")
+    child = _cat(db_session, user, name="Subscriptions", parent_id=parent.id)
     db_session.commit()
     resp = tc.patch(f"/categories/{child.id}", json={"recurring_group": True})
+    assert resp.status_code == 200
+    assert resp.json()["recurring_group"] is True
+    resp = tc.patch(f"/categories/{child.id}", json={"recurring_group": False})
+    assert resp.json()["recurring_group"] is False
+
+
+def test_patch_recurring_group_on_income_category_rejected(client, db_session):
+    tc, user, *_ = client
+    inc = _cat(db_session, user, name="Pay", type=models.CategoryType.income)
+    db_session.commit()
+    resp = tc.patch(f"/categories/{inc.id}", json={"recurring_group": True})
     assert resp.status_code == 400
-    db_session.refresh(child)
-    assert not child.recurring_group
+    db_session.refresh(inc)
+    assert not inc.recurring_group
 
 
-def test_list_groups_rolls_child_into_flagged_parent(client, db_session):
+def test_flagged_child_groups_its_items_under_child_name(client, db_session):
     tc, user, account, _ = client
-    parent = _cat(db_session, user, name="Home", recurring_group=True)
-    child = _cat(db_session, user, name="Utilities", parent_id=parent.id)
-    a = _item(db_session, user, account, amount=Decimal("50.00"), category_id=parent.id)
-    b = _item(db_session, user, account, amount=Decimal("70.00"), category_id=child.id)
+    parent = _cat(db_session, user, name="Wants")
+    child = _cat(db_session, user, name="Subscriptions", parent_id=parent.id, recurring_group=True)
+    a = _item(db_session, user, account, amount=Decimal("15.00"), category_id=child.id)
+    b = _item(db_session, user, account, amount=Decimal("10.00"), category_id=child.id)
     db_session.commit()
     groups = _groups(tc)
     assert len(groups) == 1
     g = groups[0]
-    assert g["list"] == "checking"
-    assert g["category_id"] == parent.id and g["name"] == "Home"
-    assert Decimal(g["monthly"]) == Decimal("120.00")
+    assert g["category_id"] == child.id and g["name"] == "Subscriptions"
+    assert Decimal(g["monthly"]) == Decimal("25.00")
     assert sorted(g["item_ids"]) == sorted([a.id, b.id])
 
 
-def test_flag_on_child_is_ignored(client, db_session):
+def test_flagged_parent_does_not_absorb_children_items(client, db_session):
     tc, user, account, _ = client
-    parent = _cat(db_session, user, name="Home")
-    child = _cat(db_session, user, name="Utilities", parent_id=parent.id, recurring_group=True)
-    _item(db_session, user, account, category_id=child.id)
+    parent = _cat(db_session, user, name="Wants", recurring_group=True)
+    child = _cat(db_session, user, name="Subscriptions", parent_id=parent.id)
+    direct = _item(db_session, user, account, amount=Decimal("50.00"), category_id=parent.id)
+    _item(db_session, user, account, amount=Decimal("70.00"), category_id=child.id)
     db_session.commit()
-    assert _groups(tc) == []
+    groups = _groups(tc)
+    assert len(groups) == 1
+    assert groups[0]["category_id"] == parent.id
+    assert groups[0]["item_ids"] == [direct.id]
+    assert Decimal(groups[0]["monthly"]) == Decimal("50.00")
+
+
+def test_item_on_flagged_top_level_category_grouped(client, db_session):
+    tc, user, account, _ = client
+    cat = _cat(db_session, user, name="Charity", recurring_group=True)
+    it = _item(db_session, user, account, amount=Decimal("60.00"), category_id=cat.id)
+    db_session.commit()
+    groups = _groups(tc)
+    assert len(groups) == 1 and groups[0]["item_ids"] == [it.id]
+    assert groups[0]["name"] == "Charity"
+
+
+def test_card_item_on_flagged_child_grouped(client, db_session):
+    tc, user, account, card = client
+    parent = _cat(db_session, user, name="Wants")
+    child = _cat(db_session, user, name="Subscriptions", parent_id=parent.id, recurring_group=True)
+    crd = _item(db_session, user, account, amount=Decimal("12.00"), category_id=child.id, card_id=card.id)
+    db_session.commit()
+    groups = _groups(tc)
+    assert len(groups) == 1
+    assert groups[0]["list"] == "card" and groups[0]["item_ids"] == [crd.id]
+    assert groups[0]["name"] == "Subscriptions"
 
 
 def test_list_groups_split_by_checking_and_card(client, db_session):

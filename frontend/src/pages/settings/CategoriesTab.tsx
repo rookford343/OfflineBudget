@@ -47,9 +47,9 @@ export default function CategoriesTab() {
     if (b.month === 0 && !(b.category_id in budgetMap) && !monthOnly(b.category_id)) budgetMap[b.category_id] = b.budgeted_amount;
   });
 
-  const createCatMut = useMutation({ mutationFn: categoriesApi.create, onSuccess: () => { qc.invalidateQueries({ queryKey: ["categories"] }); setShowCatForm(false); } });
-  const updateCatMut = useMutation({ mutationFn: ({ id, data }: any) => categoriesApi.update(id, data), onSuccess: () => { qc.invalidateQueries({ queryKey: ["categories"] }); setEditCat(null); setShowCatForm(false); } });
-  const deleteCatMut = useMutation({ mutationFn: categoriesApi.remove, onSuccess: () => { qc.invalidateQueries({ queryKey: ["categories"] }); setDeleteCatId(null); } });
+  const createCatMut = useMutation({ mutationFn: categoriesApi.create, onSuccess: () => { qc.invalidateQueries({ queryKey: ["categories"] }); qc.invalidateQueries({ queryKey: ["recurring-breakdown"] }); setShowCatForm(false); } });
+  const updateCatMut = useMutation({ mutationFn: ({ id, data }: any) => categoriesApi.update(id, data), onSuccess: () => { qc.invalidateQueries({ queryKey: ["categories"] }); qc.invalidateQueries({ queryKey: ["recurring-breakdown"] }); setEditCat(null); setShowCatForm(false); } });
+  const deleteCatMut = useMutation({ mutationFn: categoriesApi.remove, onSuccess: () => { qc.invalidateQueries({ queryKey: ["categories"] }); qc.invalidateQueries({ queryKey: ["recurring-breakdown"] }); setDeleteCatId(null); } });
   const upsertBudgetMut = useMutation({
     mutationFn: budgetApi.upsert,
     onSuccess: () => {

@@ -615,8 +615,8 @@ class RecurringBreakdown(BaseModel):
     # so a bucket is only ever emitted once it has at least one item, and an
     # account/card with zero recurring items never produces an empty one.
     by_account: list[RecurringCategoryGroup]
-    # Active expense items filed under a recurring_group top-level category
-    # (directly or via a child), split by list: "checking" when card_id is
+    # Active expense items filed under a recurring_group category (the
+    # item's own category, no parent rollup), split by list: "checking" when card_id is
     # null, else "card". Checking first, then monthly descending.
     list_groups: list[RecurringListGroup] = []
 
