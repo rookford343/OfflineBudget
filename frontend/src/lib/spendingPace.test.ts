@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cumulative, pacePoints, paceLabel, vsAveragePct, projection, daysElapsedInMonth, dailyAverage, monthEndForQuery, monthTotalFor } from "./spendingPace";
+import { cumulative, pacePoints, paceLabel, vsAveragePct, projection, daysElapsedInMonth, dailyAverage, monthEndForQuery, monthTotalFor, isRefreshing } from "./spendingPace";
 
 function month(year: number, m: number, days: number, each = 1) {
   return Array.from({ length: days }, (_, i) => ({
@@ -105,5 +105,14 @@ describe("month helpers for backend-sourced totals", () => {
     expect(monthTotalFor(rows, "2026-12")).toBe(100);
     expect(monthTotalFor(rows, "2026-10")).toBe(0);
     expect(monthTotalFor(undefined, "2026-10")).toBe(0);
+  });
+});
+
+describe("isRefreshing", () => {
+  test("only a fetching placeholder query is refreshing", () => {
+    expect(isRefreshing({ isFetching: true, isPlaceholderData: true })).toBe(true);
+    expect(isRefreshing({ isFetching: false, isPlaceholderData: true })).toBe(false); // disabled query
+    expect(isRefreshing({ isFetching: true, isPlaceholderData: false })).toBe(false);
+    expect(isRefreshing({ isFetching: false, isPlaceholderData: false })).toBe(false);
   });
 });

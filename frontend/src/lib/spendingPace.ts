@@ -93,3 +93,8 @@ export function monthTotalFor(rows: { month: string; total: string | number }[] 
   const row = rows?.find((r) => r.month === ym);
   return row ? Number(row.total) : 0;
 }
+
+/** True only while a query is actually fetching new data behind placeholder (kept previous) data; a disabled query holding placeholder data never fetches, so it must not show "Updating…". */
+export function isRefreshing(q: { isFetching: boolean; isPlaceholderData: boolean }): boolean {
+  return q.isFetching && q.isPlaceholderData;
+}

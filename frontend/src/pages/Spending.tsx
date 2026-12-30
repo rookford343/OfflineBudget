@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { isRefreshing } from "../lib/spendingPace";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { spendingApi, accountsApi, cardsApi, analyticsApi, merchantsApi, budgetApi } from "../api";
 import ScrollX from "../components/phone/ScrollX";
@@ -115,7 +116,7 @@ export default function Spending() {
   const selectedCardId    = sourceKey.startsWith("card-")    ? parseInt(sourceKey.replace("card-", ""))    : undefined;
 
   // Follows the toggle: feeds the category chart and category list.
-  const { data: overview, isLoading: overviewLoading, isPlaceholderData: overviewStale } = useQuery({
+  const { data: overview, isLoading: overviewLoading, isFetching: overviewFetching, isPlaceholderData: overviewPlaceholder } = useQuery({
     queryKey: ["spending-overview", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.byCategory(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
@@ -145,7 +146,7 @@ export default function Spending() {
     enabled: !!start && !!end && singleSource,
   });
 
-  const { data: monthly = [], isPlaceholderData: monthlyStale } = useQuery({
+  const { data: monthly = [], isFetching: monthlyFetching, isPlaceholderData: monthlyPlaceholder } = useQuery({
     queryKey: ["spending-monthly", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.monthly(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
@@ -170,7 +171,7 @@ export default function Spending() {
     enabled: activeTab === "merchants" && !!start && !!end,
   });
 
-  const { data: monthlyByCat = [], isPlaceholderData: byCatStale } = useQuery({
+  const { data: monthlyByCat = [], isFetching: byCatFetching, isPlaceholderData: byCatPlaceholder } = useQuery({
     queryKey: ["spending-monthly-by-cat", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.monthlyByCategory(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
@@ -249,7 +250,7 @@ export default function Spending() {
   // Overview's Top Merchants panel. Its own query so it follows the page's
   // date range and source filter, and stays loaded on the Overview tab rather
   // than only when the Merchants tab is open.
-  const { data: overviewMerchantsRaw = [], isPlaceholderData: merchantsStale } = useQuery<any[]>({
+  const { data: overviewMerchantsRaw = [], isFetching: merchantsFetching, isPlaceholderData: merchantsPlaceholder } = useQuery<any[]>({
     queryKey: ["spending-merchants-overview", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.byMerchant(start, end, selectedAccountId ?? undefined, selectedCardId ?? undefined, 8, hideConstant),
     enabled: activeTab === "overview" && !!start && !!end,
@@ -258,7 +259,11 @@ export default function Spending() {
   const overviewMerchants = overviewMerchantsRaw.slice(0, 8);
   // A filter change keeps the old figures on screen while the new ones load:
   // dim the filtered cards and say so, so stale numbers are never read as current.
-  const updating = overviewStale || monthlyStale || byCatStale || merchantsStale;
+  const updating =
+    isRefreshing({ isFetching: overviewFetching, isPlaceholderData: overviewPlaceholder }) ||
+    isRefreshing({ isFetching: monthlyFetching, isPlaceholderData: monthlyPlaceholder }) ||
+    isRefreshing({ isFetching: byCatFetching, isPlaceholderData: byCatPlaceholder }) ||
+    isRefreshing({ isFetching: merchantsFetching, isPlaceholderData: merchantsPlaceholder });
   const updatingCls = `transition-opacity motion-reduce:transition-none ${updating ? "opacity-60" : ""}`;
 
   // Month drill-down: click a bar to see what actually drove that month.
