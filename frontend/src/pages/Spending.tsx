@@ -14,6 +14,18 @@ import HelpPanel from "../components/HelpPanel";
 import { sortCategoryList, byName } from "../lib/selectOptions";
 import { drillIds } from "../lib/stackDrill";
 import AmazonTab from "./spending/AmazonTab";
+import WhatChanged from "./spending/WhatChanged";
+import PaceLine from "./spending/PaceLine";
+
+const HIDE_CONSTANT_KEY = "spending.hideConstant";
+function loadHideConstant(): boolean {
+  try {
+    const stored = localStorage.getItem(HIDE_CONSTANT_KEY);
+    return stored === null ? true : stored === "1";
+  } catch {
+    return true;
+  }
+}
 
 function isDarkMode(): boolean {
   return document.documentElement.classList.contains("dark");
@@ -78,6 +90,13 @@ export default function Spending() {
   const [merchantSortCol, setMerchantSortCol] = useState<"name" | "count" | "total">("total");
   const [merchantSortDir, setMerchantSortDir] = useState<"asc" | "desc">("desc");
   const [trendsRangeMonths, setTrendsRangeMonths] = useState(12);
+  // "Hide constant expenses": context only. Filters the views below, never
+  // the forecast, budgets or digests.
+  const [hideConstant, setHideConstant] = useState<boolean>(loadHideConstant);
+  function changeHideConstant(next: boolean) {
+    setHideConstant(next);
+    try { localStorage.setItem(HIDE_CONSTANT_KEY, next ? "1" : "0"); } catch { /* storage blocked: stays per-session */ }
+  }
 
   const { data: accounts = [] } = useQuery({ queryKey: ["accounts"], queryFn: accountsApi.list });
   const { data: cards = [] } = useQuery({ queryKey: ["cards"], queryFn: cardsApi.list });
@@ -86,8 +105,17 @@ export default function Spending() {
   const selectedAccountId = sourceKey.startsWith("account-") ? parseInt(sourceKey.replace("account-", "")) : undefined;
   const selectedCardId    = sourceKey.startsWith("card-")    ? parseInt(sourceKey.replace("card-", ""))    : undefined;
 
-  const { data: overview, isLoading } = useQuery({
-    queryKey: ["spending-overview", start, end, selectedAccountId, selectedCardId],
+  // Follows the toggle: feeds the category chart and category list.
+  const { data: overview } = useQuery({
+    queryKey: ["spending-overview", start, end, selectedAccountId, selectedCardId, hideConstant],
+    queryFn: () => spendingApi.byCategory(start, end, selectedAccountId, selectedCardId, hideConstant),
+    enabled: !!start && !!end,
+  });
+  // Unfiltered: the Discretionary hero and stat cards frame fixed vs
+  // discretionary themselves, so the toggle never changes them. With the
+  // toggle off this shares the cache entry above.
+  const { data: heroOverview, isLoading } = useQuery({
+    queryKey: ["spending-overview", start, end, selectedAccountId, selectedCardId, false],
     queryFn: () => spendingApi.byCategory(start, end, selectedAccountId, selectedCardId),
     enabled: !!start && !!end,
   });
@@ -102,14 +130,14 @@ export default function Spending() {
   // Unfiltered overview, only needed for the share-of-all framing when a single
   // source is selected. Same key as the "all" query, so the cache is reused.
   const { data: allOverview } = useQuery({
-    queryKey: ["spending-overview", start, end, undefined, undefined],
+    queryKey: ["spending-overview", start, end, undefined, undefined, false],
     queryFn: () => spendingApi.byCategory(start, end),
     enabled: !!start && !!end && singleSource,
   });
 
   const { data: monthly = [] } = useQuery({
-    queryKey: ["spending-monthly", start, end, selectedAccountId, selectedCardId],
-    queryFn: () => spendingApi.monthly(start, end, selectedAccountId, selectedCardId),
+    queryKey: ["spending-monthly", start, end, selectedAccountId, selectedCardId, hideConstant],
+    queryFn: () => spendingApi.monthly(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
   });
 
@@ -126,14 +154,14 @@ export default function Spending() {
   });
 
   const { data: merchantData = [], isLoading: merchantLoading } = useQuery({
-    queryKey: ["spending-merchants", start, end, selectedAccountId, selectedCardId],
-    queryFn: () => spendingApi.byMerchant(start, end, selectedAccountId, selectedCardId),
+    queryKey: ["spending-merchants", start, end, selectedAccountId, selectedCardId, hideConstant],
+    queryFn: () => spendingApi.byMerchant(start, end, selectedAccountId, selectedCardId, 50, hideConstant),
     enabled: activeTab === "merchants" && !!start && !!end,
   });
 
   const { data: monthlyByCat = [] } = useQuery({
-    queryKey: ["spending-monthly-by-cat", start, end, selectedAccountId, selectedCardId],
-    queryFn: () => spendingApi.monthlyByCategory(start, end, selectedAccountId, selectedCardId),
+    queryKey: ["spending-monthly-by-cat", start, end, selectedAccountId, selectedCardId, hideConstant],
+    queryFn: () => spendingApi.monthlyByCategory(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
   });
 
@@ -210,8 +238,8 @@ export default function Spending() {
   // date range and source filter, and stays loaded on the Overview tab rather
   // than only when the Merchants tab is open.
   const { data: overviewMerchantsRaw = [] } = useQuery<any[]>({
-    queryKey: ["spending-merchants-overview", start, end, selectedAccountId, selectedCardId],
-    queryFn: () => spendingApi.byMerchant(start, end, selectedAccountId ?? undefined, selectedCardId ?? undefined, 8),
+    queryKey: ["spending-merchants-overview", start, end, selectedAccountId, selectedCardId, hideConstant],
+    queryFn: () => spendingApi.byMerchant(start, end, selectedAccountId ?? undefined, selectedCardId ?? undefined, 8, hideConstant),
     enabled: activeTab === "overview" && !!start && !!end,
   });
   const overviewMerchants = overviewMerchantsRaw.slice(0, 8);
@@ -227,18 +255,18 @@ export default function Spending() {
     : null;
 
   const { data: drillMerchants = [] } = useQuery<any[]>({
-    queryKey: ["drill-merchants", drillMonth, selectedAccountId, selectedCardId],
+    queryKey: ["drill-merchants", drillMonth, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.byMerchant(drillRange!.start, drillRange!.end,
-      selectedAccountId ?? undefined, selectedCardId ?? undefined, 10),
+      selectedAccountId ?? undefined, selectedCardId ?? undefined, 10, hideConstant),
     enabled: !!drillRange,
   });
   // Goes through /spending/transactions, not the raw transaction list: these
   // rows have to add up to the bar that was clicked, so they must share the
   // bar's filters rather than merely resemble them.
   const { data: drillTxns = [] } = useQuery<any[]>({
-    queryKey: ["drill-txns", drillMonth, selectedAccountId, selectedCardId],
+    queryKey: ["drill-txns", drillMonth, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.lineItems(drillRange!.start, drillRange!.end,
-      selectedAccountId ?? undefined, selectedCardId ?? undefined, 12),
+      selectedAccountId ?? undefined, selectedCardId ?? undefined, 12, hideConstant),
     enabled: !!drillRange,
   });
 
@@ -464,9 +492,20 @@ export default function Spending() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-gray-900 dark:text-[#c4ccd8] flex items-center gap-1.5">Spending <button onClick={() => setShowHelp(true)} className="text-gray-400 hover:text-indigo-500 font-normal"><HelpCircle size={15} /></button></h2>
-          <p className="text-sm text-gray-500 dark:text-[#8f99a8]">{singleSource ? `${sourceName} only` : "Across checking + all credit cards"}</p>
+          <p className="text-sm text-gray-500 dark:text-[#8f99a8]">{hideConstant ? "Variable spending · " : ""}{singleSource ? `${sourceName} only` : "Across checking + all credit cards"}</p>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        <div className="flex gap-2 flex-wrap items-center">
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-[#c4ccd8] cursor-pointer max-lg:min-h-[44px]">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={hideConstant}
+              checked={hideConstant}
+              onChange={e => changeHideConstant(e.target.checked)}
+              className="h-4 w-4 accent-indigo-500"
+            />
+            Hide constant expenses
+          </label>
           <select className="input w-auto" value={sourceKey} onChange={e => { setSourceKey(e.target.value); setCatFilter(null); }}>
             <option value="all">All Sources</option>
             {byName(checkingAccounts).map((a: any) => <option key={`account-${a.id}`} value={`account-${a.id}`}>{a.name}</option>)}
@@ -543,18 +582,21 @@ export default function Spending() {
         </div>
       )}
 
-      {activeTab === "overview" && overview && (
+      {activeTab === "overview" && heroOverview && (
         <>
+          <WhatChanged accountId={selectedAccountId} cardId={selectedCardId} variableOnly={hideConstant} />
+          <PaceLine accountId={selectedAccountId} cardId={selectedCardId} variableOnly={hideConstant} />
+
           {/* Discretionary first: the part of spending that was actually a
               decision this month. Fixed commitments (mortgage, tithe,
               insurance) dominate the raw total and drown it out -- in July
               they were $9,722 of $15,772, so "Total Spent" alone told the user
               nothing he could act on. */}
           {(() => {
-            const disc = parseFloat(overview.discretionary_actual ?? "0");
-            const discBudget = parseFloat(overview.discretionary_budgeted ?? "0");
-            const fixed = parseFloat(overview.fixed_actual ?? "0");
-            const left = parseFloat(overview.discretionary_left ?? "0");
+            const disc = parseFloat(heroOverview.discretionary_actual ?? "0");
+            const discBudget = parseFloat(heroOverview.discretionary_budgeted ?? "0");
+            const fixed = parseFloat(heroOverview.fixed_actual ?? "0");
+            const left = parseFloat(heroOverview.discretionary_left ?? "0");
             const pct = discBudget > 0 ? (disc / discBudget) * 100 : 0;
             const over = left < 0;
 
@@ -562,9 +604,9 @@ export default function Spending() {
             // filed by each category's own discretionary flag.
             const sourceMap = (m: Record<string, string> | undefined): Record<string, number> =>
               Object.fromEntries(Object.entries(m ?? {}).map(([k, v]) => [k, parseFloat(v)]));
-            const discBySource = sourceMap(overview.discretionary_by_source);
-            const fixedBySource = sourceMap(overview.fixed_by_source);
-            const totalBySource = sourceMap(overview.total_by_source);
+            const discBySource = sourceMap(heroOverview.discretionary_by_source);
+            const fixedBySource = sourceMap(heroOverview.fixed_by_source);
+            const totalBySource = sourceMap(heroOverview.total_by_source);
 
             // Budgets are per category, not per source, so a single source has no
             // budget of its own. Comparing it to the household budget would mislead,
@@ -574,7 +616,7 @@ export default function Spending() {
             const shareLoading = singleSource && !allOverview;
             const sharePct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
             const discShare = sharePct(disc, allDisc);
-            const totalShare = sharePct(parseFloat(overview.total_actual ?? "0"), allTotal);
+            const totalShare = sharePct(parseFloat(heroOverview.total_actual ?? "0"), allTotal);
             const pctText = (p: number) => `${Math.min(100, Math.max(0, p)).toLocaleString("en-US", { maximumFractionDigits: 0 })}%`;
 
             return (
@@ -628,14 +670,14 @@ export default function Spending() {
                   </div>
                   <div className="stat-card">
                     <span className="stat-label">Total Spent</span>
-                    <span className="stat-value text-gray-900 dark:text-[#c4ccd8]">{fmt(overview.total_actual)}</span>
+                    <span className="stat-value text-gray-900 dark:text-[#c4ccd8]">{fmt(heroOverview.total_actual)}</span>
                     <span className="text-xs text-gray-400">
                       {singleSource
                         ? (shareLoading ? "…" : `${pctText(totalShare)} of all spending (${fmt(allTotal)})`)
-                        : `of ${fmt(overview.total_budgeted)} budgeted`}
+                        : `of ${fmt(heroOverview.total_budgeted)} budgeted`}
                     </span>
-                    {sourceSplitLabel(totalBySource, parseFloat(overview.total_actual)) && (
-                      <span className="text-xs text-gray-400 dark:text-[#8f99a8] mt-0.5">{sourceSplitLabel(totalBySource, parseFloat(overview.total_actual))}</span>
+                    {sourceSplitLabel(totalBySource, parseFloat(heroOverview.total_actual)) && (
+                      <span className="text-xs text-gray-400 dark:text-[#8f99a8] mt-0.5">{sourceSplitLabel(totalBySource, parseFloat(heroOverview.total_actual))}</span>
                     )}
                   </div>
                 </div>
@@ -918,7 +960,7 @@ export default function Spending() {
               {budgetCategories.map((cat: any) => {
                 const actual = parseFloat(cat.actual);
                 const budgeted = parseFloat(cat.budgeted);
-                const over = budgeted > 0 && actual > budgeted;
+                const over = !hideConstant && budgeted > 0 && actual > budgeted;
                 const split = sourceSplitLabel(
                   Object.fromEntries(
                     Object.entries(cat.breakdown_by_source ?? {}).map(([k, v]) => [k, parseFloat(v as string)])
@@ -943,12 +985,12 @@ export default function Spending() {
                           {fmt(actual)}
                         </span>
                         <span className="text-xs text-gray-400 dark:text-[#8f99a8] tabular-nums">
-                          {budgeted > 0 ? `of ${fmt(budgeted)}` : "unbudgeted"}
+                          {budgeted > 0 ? `of ${fmt(budgeted)}${hideConstant ? " · excludes constant" : ""}` : "unbudgeted"}
                         </span>
                       </div>
                     </div>
                     {split && <p className="text-xs text-gray-400 dark:text-[#8f99a8] mb-1">{split}</p>}
-                    {budgeted > 0 && <ProgressBar actual={actual} budgeted={budgeted} />}
+                    {budgeted > 0 && !hideConstant && <ProgressBar actual={actual} budgeted={budgeted} />}
                   </div>
                 );
               })}

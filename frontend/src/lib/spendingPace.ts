@@ -1,0 +1,54 @@
+import { fmt } from "./utils";
+
+export interface DailyRow {
+  date: string;
+  total: number;
+}
+
+export interface PacePoint {
+  day: number;
+  current?: number;
+  previous?: number;
+}
+
+/** Running sum per day index. */
+export function cumulative(days: DailyRow[]): number[] {
+  let sum = 0;
+  return days.map((d) => (sum += d.total));
+}
+
+/**
+ * One point per day number 1..max(month lengths). The current line stops at
+ * `todayDay`; the previous line stops at the previous month's last day.
+ */
+export function pacePoints(cur: DailyRow[], prev: DailyRow[], todayDay: number): PacePoint[] {
+  const c = cumulative(cur);
+  const p = cumulative(prev);
+  const n = Math.max(cur.length, prev.length);
+  const out: PacePoint[] = [];
+  for (let day = 1; day <= n; day++) {
+    const pt: PacePoint = { day };
+    if (day <= todayDay && day <= c.length) pt.current = c[day - 1];
+    if (day <= p.length) pt.previous = p[day - 1];
+    out.push(pt);
+  }
+  return out;
+}
+
+/**
+ * Straight-line month-end projection vs the previous month's total. The
+ * label carries the amount unmasked; the caller masks it when balances are hidden.
+ */
+export function projection(
+  spentSoFar: number,
+  todayDay: number,
+  daysInMonth: number,
+  prevTotal: number,
+  prevMonthLabel = "last month",
+): { projected: number; diff: number; label: string } | null {
+  if (spentSoFar === 0 || todayDay <= 0) return null;
+  const projected = (spentSoFar / todayDay) * daysInMonth;
+  const diff = projected - prevTotal;
+  const dir = diff < 0 ? "less" : "more";
+  return { projected, diff, label: `On pace for ${fmt(Math.abs(diff))} ${dir} than ${prevMonthLabel}` };
+}

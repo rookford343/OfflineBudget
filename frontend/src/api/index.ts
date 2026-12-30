@@ -254,20 +254,24 @@ export const cardsApi = {
 
 // ── Spending ──────────────────────────────────────────────────────────────────
 export const spendingApi = {
-  byCategory: (start: string, end: string, accountId?: number, cardId?: number) =>
-    api.get("/spending/by-category", { params: { start, end, account_id: accountId, card_id: cardId } }).then((r) => r.data),
+  byCategory: (start: string, end: string, accountId?: number, cardId?: number, variableOnly?: boolean) =>
+    api.get("/spending/by-category", { params: { start, end, account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
   byCard: (cardId: number, start: string, end: string) =>
     api.get("/spending/by-card", { params: { card_id: cardId, start, end } }).then((r) => r.data),
-  monthly: (start: string, end: string, accountId?: number, cardId?: number) =>
-    api.get("/spending/monthly", { params: { start, end, account_id: accountId, card_id: cardId } }).then((r) => r.data),
-  monthlyByCategory: (start: string, end: string, accountId?: number, cardId?: number) =>
-    api.get("/spending/monthly-by-category", { params: { start, end, account_id: accountId, card_id: cardId } }).then((r) => r.data),
+  monthly: (start: string, end: string, accountId?: number, cardId?: number, variableOnly?: boolean) =>
+    api.get("/spending/monthly", { params: { start, end, account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
+  monthlyByCategory: (start: string, end: string, accountId?: number, cardId?: number, variableOnly?: boolean) =>
+    api.get("/spending/monthly-by-category", { params: { start, end, account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
   sankey: (year: number, month: number) =>
     api.get(`/spending/sankey/${year}/${month}`).then((r) => r.data),
-  byMerchant: (start: string, end: string, accountId?: number, cardId?: number, limit = 50) =>
-    api.get("/spending/by-merchant", { params: { start, end, account_id: accountId, card_id: cardId, limit } }).then((r) => r.data),
-  lineItems: (start: string, end: string, accountId?: number, cardId?: number, limit = 25) =>
-    api.get("/spending/transactions", { params: { start, end, account_id: accountId, card_id: cardId, limit } }).then((r) => r.data),
+  byMerchant: (start: string, end: string, accountId?: number, cardId?: number, limit = 50, variableOnly?: boolean) =>
+    api.get("/spending/by-merchant", { params: { start, end, account_id: accountId, card_id: cardId, limit, variable_only: variableOnly } }).then((r) => r.data),
+  lineItems: (start: string, end: string, accountId?: number, cardId?: number, limit = 25, variableOnly?: boolean) =>
+    api.get("/spending/transactions", { params: { start, end, account_id: accountId, card_id: cardId, limit, variable_only: variableOnly } }).then((r) => r.data),
+  daily: (start: string, end: string, accountId?: number, cardId?: number, variableOnly?: boolean) =>
+    api.get("/spending/daily", { params: { start, end, account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
+  insights: (year: number, month: number, accountId?: number, cardId?: number, variableOnly?: boolean) =>
+    api.get("/spending/insights", { params: { year, month, account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
   recent: (limit = 10) =>
     api.get("/spending/recent", { params: { limit } }).then((r) => r.data),
   taxEstimate: (year: number) => api.get("/spending/tax-estimate", { params: { year } }).then((r) => r.data),

@@ -42,6 +42,8 @@ const ALLOWED: Record<string, string> = {
     "pre-import review: totals the rows as the user is editing them, before anything is saved; draft preview, never reuse post-save",
   "lib/bonusSplit.ts:remainingCents -= amtCents;":
     "live preview of an unsaved bonus-allocation form (same function as above); draft preview, never reuse post-save",
+  "lib/spendingPace.ts:return days.map((d) => (sum += d.total));":
+    "chart sampling: running sum of the backend's per-day totals to draw the pace line; the page shows no figure from it except via the projection pill",
   "pages/Spending.tsx:const total = pieData.reduce":
     "decision (c): denominator of a pie slice's share label over values the backend already sent",
   "pages/Spending.tsx:else cmp = Number(a.total) - Number(b.total);":
