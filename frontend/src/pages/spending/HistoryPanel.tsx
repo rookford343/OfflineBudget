@@ -7,6 +7,8 @@ import { fmt } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
 import { vsAveragePct } from "../../lib/spendingPace";
+import { useIsDarkMode } from "../../store/theme";
+import { monthLabel, spendingChartTheme } from "../../lib/spendingChartTheme";
 
 export type HistoryTarget =
   | { kind: "category"; id: number; name: string }
@@ -41,12 +43,9 @@ function axisDollars(v: number): string {
 export default function HistoryPanel({ target, accountId, cardId, variableOnly, onClose }: Props) {
   const hidden = useBalancesHidden();
   const money = (v: number | string) => maskMoneyText(hidden, fmt(v));
-  const dark = document.documentElement.classList.contains("dark");
-  const grid = dark ? "#3a4051" : "#e5e7eb";
-  const tick = dark ? "#8f99a8" : "#6b7280";
-  const barFill = dark ? "#4b5675" : "#c7d2fe";
-  const curFill = dark ? "#a5b4fc" : "#6366f1";
-  const avgStroke = dark ? "#c4ccd8" : "#4b5563";
+  const dark = useIsDarkMode();
+  const th = spendingChartTheme(dark);
+  const { grid, tick, barFill, curFill, avgStroke } = th;
 
   const key = target.kind === "category" ? target.id : target.name;
 
@@ -76,15 +75,15 @@ export default function HistoryPanel({ target, accountId, cardId, variableOnly, 
       <div className="flex items-start justify-between gap-3 mb-2">
         <div className="min-w-0">
           <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8] truncate">{data?.name ?? target.name}</h3>
-          <p className="text-sm text-gray-500 dark:text-[#8f99a8]">Last 12 months{variableOnly ? " · variable only" : ""}</p>
+          <p className="text-sm text-gray-600 dark:text-[#b4bcc8]">Last 12 months{variableOnly ? " · variable only" : ""}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {pct !== null && (
             <span
-              className={`text-xs font-medium rounded-full px-3 py-1 ${
+              className={`text-sm font-semibold rounded-full px-3 py-1 ${
                 pct > 0
-                  ? "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300"
-                  : "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300"
+                  ? "bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200"
+                  : "bg-green-100 text-green-800 dark:bg-green-500/20 dark:text-green-200"
               }`}
             >
               {pct > 0 ? "+" : ""}{pct}% vs usual
@@ -104,31 +103,34 @@ export default function HistoryPanel({ target, accountId, cardId, variableOnly, 
           <ResponsiveContainer width="100%" height={180}>
             <BarChart data={rows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={grid} vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 10, fill: tick }} axisLine={{ stroke: grid }} tickLine={false} interval={0} />
+              <XAxis dataKey="label" tick={{ fontSize: th.tickSize, fill: tick }} axisLine={{ stroke: grid }} tickLine={false} interval={0} />
               <YAxis
                 tickFormatter={axisDollars}
-                tick={hidden ? false : { fontSize: 11, fill: tick }}
+                tick={hidden ? false : { fontSize: th.tickSize, fill: tick }}
                 axisLine={false}
                 tickLine={false}
-                width={hidden ? 8 : 44}
+                width={hidden ? 8 : 50}
               />
               <Tooltip
-                cursor={{ fill: dark ? "#2a2f3d" : "#f3f4f6" }}
+                cursor={{ fill: th.cursor }}
                 formatter={(v: any) => [money(Number(v)), "Spent"]}
-                labelFormatter={(_, p: any) => p?.[0]?.payload?.month ?? ""}
+                labelFormatter={(_, p: any) => monthLabel(p?.[0]?.payload?.month ?? "")}
                 contentStyle={{
-                  background: dark ? "#2a2f3d" : "#ffffff",
+                  background: th.tooltipBg,
                   border: `1px solid ${grid}`,
-                  color: dark ? "#c4ccd8" : "#111827",
+                  color: th.text,
                   borderRadius: 12,
+                  fontSize: 13,
                 }}
+                labelStyle={{ color: th.text, fontWeight: 600 }}
+                itemStyle={{ color: th.text, fontWeight: 700 }}
               />
               {avg !== null && (
                 <ReferenceLine
                   y={avg}
                   stroke={avgStroke}
                   strokeDasharray="4 4"
-                  label={{ value: `avg ${money(avg)}`, position: "insideTopLeft", fontSize: 10, fill: tick }}
+                  label={{ value: `avg ${money(avg)}`, position: "insideTopLeft", fontSize: th.tickSize, fontWeight: 600, fill: th.avgLabel }}
                 />
               )}
               <Bar dataKey="total" radius={[3, 3, 0, 0]}>

@@ -5,6 +5,8 @@ import { spendingApi } from "../../api";
 import { fmt } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
+import { useIsDarkMode } from "../../store/theme";
+import { spendingChartTheme } from "../../lib/spendingChartTheme";
 import { calendarGrid, shade } from "../../lib/calendarGrid";
 import { dailyAverage, daysElapsedInMonth, monthEndForQuery, monthTotalFor } from "../../lib/spendingPace";
 
@@ -25,8 +27,8 @@ const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "
 export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
   const hidden = useBalancesHidden();
   const money = (v: number) => maskMoneyText(hidden, fmt(v));
-  const dark = document.documentElement.classList.contains("dark");
-  const accent = dark ? "#818cf8" : "#6366f1";
+  const dark = useIsDarkMode();
+  const accent = dark ? "#818cf8" : spendingChartTheme(false).accent;
 
   const now = new Date();
   const curY = now.getFullYear();
@@ -98,11 +100,11 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
           <div className="text-right text-sm">
             {/* Never $0 for "not loaded": the backend total may still be in flight or failed. */}
             {totalError ? (
-              <div className="text-xs text-gray-500 dark:text-[#8f99a8]">Couldn't load total</div>
+              <div className="text-xs text-gray-600 dark:text-[#b4bcc8]">Couldn't load total</div>
             ) : (
               <>
                 <div className="font-semibold tabular-nums text-gray-900 dark:text-[#c4ccd8]">{totalLoading ? "—" : money(stats.total)}</div>
-                <div className="text-xs text-gray-500 dark:text-[#8f99a8] tabular-nums">{totalLoading ? "—" : money(stats.avg)} / day{variableOnly ? " · variable only" : ""}</div>
+                <div className="text-xs text-gray-600 dark:text-[#b4bcc8] tabular-nums">{totalLoading ? "—" : money(stats.avg)} / day{variableOnly ? " · variable only" : ""}</div>
               </>
             )}
           </div>
@@ -114,7 +116,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
         {raw && (
           <div className="grid grid-cols-7 gap-1 max-w-xl mx-auto">
             {WEEKDAYS.map((w, i) => (
-              <div key={i} className="text-center text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400 pb-1">{w}</div>
+              <div key={i} className="text-center text-xs uppercase tracking-wide text-gray-600 dark:text-[#b4bcc8] pb-1">{w}</div>
             ))}
             {cells.map((day, i) => {
               if (day === null) return <div key={i} />;
@@ -140,7 +142,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
                     ${s > 0.8 ? "text-white" : "text-gray-800 dark:text-gray-100"}`}
                 >
                   <span className="font-medium">{day}</span>
-                  {total > 0 && <span className="hidden sm:block text-[10px] tabular-nums">{money(total)}</span>}
+                  {total > 0 && <span className="hidden sm:block text-xs tabular-nums">{money(total)}</span>}
                 </button>
               );
             })}

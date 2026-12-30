@@ -5,6 +5,8 @@ import { spendingApi } from "../../api";
 import { fmt } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
+import { useIsDarkMode } from "../../store/theme";
+import { spendingChartTheme } from "../../lib/spendingChartTheme";
 import { pacePoints, paceLabel, projection, monthTotalFor } from "../../lib/spendingPace";
 
 interface Props {
@@ -29,10 +31,8 @@ function axisDollars(v: number): string {
 export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
   const hidden = useBalancesHidden();
   const money = (v: number) => maskMoneyText(hidden, fmt(v));
-  const dark = document.documentElement.classList.contains("dark");
-  const grid = dark ? "#3a4051" : "#e5e7eb";
-  const tick = dark ? "#8f99a8" : "#6b7280";
-  const accent = dark ? "#a5b4fc" : "#6366f1";
+  const th = spendingChartTheme(useIsDarkMode());
+  const { grid, tick, accent } = th;
 
   const now = new Date();
   const y = now.getFullYear();
@@ -86,8 +86,8 @@ export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
   const { points, spent, prevName, proj } = calc;
   const pill = paceLabel(spent, proj);
   const pillCls = {
-    less: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300",
-    more: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
+    less: "bg-green-100 text-green-800 dark:bg-green-500/20 dark:text-green-200",
+    more: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200",
     neutral: "bg-gray-100 text-gray-700 dark:bg-gray-700/50 dark:text-[#c4ccd8]",
   };
 
@@ -101,7 +101,7 @@ export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
           </p>
         </div>
         {pill && (
-          <span className={`text-xs font-medium rounded-full px-3 py-1 ${pillCls[pill.tone]}`}>
+          <span className={`text-sm font-semibold rounded-full px-3 py-1 ${pillCls[pill.tone]}`}>
             {maskMoneyText(hidden, pill.text)}
           </span>
         )}
@@ -109,23 +109,26 @@ export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
       <ResponsiveContainer width="100%" height={200}>
         <LineChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke={grid} />
-          <XAxis dataKey="day" tick={{ fontSize: 10, fill: tick }} axisLine={{ stroke: grid }} tickLine={false} interval={4} />
-          <YAxis tickFormatter={axisDollars} tick={hidden ? false : { fontSize: 11, fill: tick }} axisLine={false} tickLine={false} width={hidden ? 8 : 48} />
+          <XAxis dataKey="day" tick={{ fontSize: th.tickSize, fill: tick }} axisLine={{ stroke: grid }} tickLine={false} interval={4} />
+          <YAxis tickFormatter={axisDollars} tick={hidden ? false : { fontSize: th.tickSize, fill: tick }} axisLine={false} tickLine={false} width={hidden ? 8 : 52} />
           <Tooltip
             formatter={(v: any, name: any) => [money(Number(v)), name]}
             labelFormatter={(d) => `Day ${d}`}
             contentStyle={{
-              background: dark ? "#2a2f3d" : "#ffffff",
+              background: th.tooltipBg,
               border: `1px solid ${grid}`,
-              color: dark ? "#c4ccd8" : "#111827",
+              color: th.text,
               borderRadius: 12,
+              fontSize: 13,
             }}
+            labelStyle={{ color: th.text, fontWeight: 600 }}
+            itemStyle={{ color: th.text, fontWeight: 700 }}
           />
           <Line type="monotone" dataKey="previous" name={prevName} stroke={tick} strokeWidth={2} strokeDasharray="2 4" dot={false} connectNulls={false} />
           <Line type="monotone" dataKey="current" name="This month" stroke={accent} strokeWidth={2.5} dot={false} connectNulls={false} />
         </LineChart>
       </ResponsiveContainer>
-      <p className="mt-1 text-xs text-gray-400 dark:text-[#8f99a8]">
+      <p className="mt-1 text-xs text-gray-600 dark:text-[#b4bcc8]">
         <span style={{ color: accent }}>━</span> This month &nbsp; <span>┄</span> {prevName}
       </p>
     </div>
