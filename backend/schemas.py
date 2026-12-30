@@ -282,6 +282,7 @@ class CategoryUpdate(BaseModel):
     sort_order: Optional[int] = None
     parent_id: Optional[int] = None
     tax_deductible: Optional[bool] = None
+    recurring_group: Optional[bool] = None
 
 
 class CategoryOut(BaseModel):
@@ -295,6 +296,7 @@ class CategoryOut(BaseModel):
     sort_order: int
     tax_deductible: bool = False
     is_discretionary: bool = False
+    recurring_group: bool = False
     children: list["CategoryOut"] = []
 
 
@@ -557,6 +559,15 @@ class RecurringOwnerGroup(BaseModel):
     items: list[RecurringBreakdownItem]
 
 
+class RecurringListGroup(BaseModel):
+    """A flagged top-level category's bills within one Recurring list."""
+    list: Literal["checking", "card"]
+    category_id: int
+    name: str
+    monthly: Decimal
+    item_ids: list[int]
+
+
 class RecurringBreakdown(BaseModel):
     """Recurring commitments split by whether they ever stop.
 
@@ -604,6 +615,10 @@ class RecurringBreakdown(BaseModel):
     # so a bucket is only ever emitted once it has at least one item, and an
     # account/card with zero recurring items never produces an empty one.
     by_account: list[RecurringCategoryGroup]
+    # Active expense items filed under a recurring_group top-level category
+    # (directly or via a child), split by list: "checking" when card_id is
+    # null, else "card". Checking first, then monthly descending.
+    list_groups: list[RecurringListGroup] = []
 
 
 # ── Contingency planning ──────────────────────────────────────────────────────

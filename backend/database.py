@@ -290,6 +290,7 @@ def upgrade_schema():
         "ALTER TABLE users ADD COLUMN debug_capture_raw_bank_data BOOLEAN DEFAULT 0",
         "ALTER TABLE users ADD COLUMN budget_carry_forward BOOLEAN NOT NULL DEFAULT 0",
         "ALTER TABLE categories ADD COLUMN is_discretionary BOOLEAN DEFAULT 0",
+        "ALTER TABLE categories ADD COLUMN recurring_group BOOLEAN DEFAULT 0",
         "ALTER TABLE credit_cards ADD COLUMN payment_sent_pending_sync BOOLEAN DEFAULT 0",
         "ALTER TABLE credit_cards ADD COLUMN payment_sent_amount NUMERIC(14,2)",
         "ALTER TABLE credit_cards ADD COLUMN pending_charges_updated_at DATETIME",

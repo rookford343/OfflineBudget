@@ -326,6 +326,9 @@ class Category(Base):
     # choices, burying the ~$1,360 that is actually steerable. Mirrors the
     # discretionary grid in the user's spreadsheet ('2026 Overview'!E3:E8).
     is_discretionary: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # Recurring tab: collapse this top-level category's bills into one group.
+    # Display only; only counts on a top-level category.
+    recurring_group: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
 
     user: Mapped[User] = relationship(back_populates="categories")
     parent: Mapped[Category | None] = relationship(remote_side="Category.id", back_populates="children")

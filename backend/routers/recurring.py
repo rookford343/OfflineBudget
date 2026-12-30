@@ -193,6 +193,8 @@ def get_breakdown(
     # card can validly share the same numeric id for this user; a bare-int
     # key would silently conflate their buckets.
     account_groups: dict[tuple[str, int], dict] = {}
+    # (list, group category id) -> bucket for the Recurring page's grouped lists.
+    list_group_buckets: dict[tuple[str, int], dict] = {}
 
     def _group(group_id: int | None, group_name: str) -> dict:
         return groups.setdefault(group_id, {
@@ -253,6 +255,22 @@ def get_breakdown(
             og["items"].append(out)
             og["monthly"] += monthly
 
+            # list_groups: the item's top-level category, if flagged. A
+            # missing/foreign category never groups.
+            top = None
+            if item.category_id:
+                c = categories.get(item.category_id)
+                if c is not None:
+                    top = c if c.parent_id is None else categories.get(c.parent_id)
+            if top is not None and top.parent_id is None and top.recurring_group:
+                lst = "checking" if item.card_id is None else "card"
+                b = list_group_buckets.setdefault((lst, top.id), {
+                    "list": lst, "category_id": top.id, "name": top.name,
+                    "monthly": Decimal("0"), "item_ids": [],
+                })
+                b["monthly"] += monthly
+                b["item_ids"].append(item.id)
+
             cat = categories.get(item.category_id) if item.category_id else None
             if cat is None:
                 g = _group(None, "Unclassified")
@@ -302,6 +320,14 @@ def get_breakdown(
                 ag["monthly"] += monthly
 
     ending.sort(key=lambda i: i.end_date)
+
+    list_groups = [
+        schemas.RecurringListGroup(**b)
+        for b in sorted(
+            list_group_buckets.values(),
+            key=lambda b: (b["list"] != "checking", -b["monthly"]),
+        )
+    ]
 
     unclassified = groups.pop(None, None)
     by_category = [
@@ -382,6 +408,7 @@ def get_breakdown(
         ongoing_monthly=ongoing_monthly, ending_monthly=ending_monthly,
         income_monthly=income_monthly, expense_monthly=expense_monthly,
         by_category=by_category, by_owner=by_owner, by_account=by_account,
+        list_groups=list_groups,
     )
 
 
