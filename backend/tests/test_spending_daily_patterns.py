@@ -156,3 +156,38 @@ def test_patterns_variable_only_respected(client, db_session, test_user, test_ac
     off = _get(client, variable_only="true")
     assert off["enough_history"] is False
     assert off["top_days"] == []
+
+
+def test_patterns_quiet_fields(client, db_session, test_user, test_account):
+    # 20 spend days (Oct 1-20, 10 each) in a 366-day window: the rest are no-spend.
+    _base(db_session, test_user, test_account, [10] * 20)
+    out = _get(client)
+    assert out["no_spend_days"] == 366 - 20
+    parts = {p["label"]: Decimal(p["avg_spend"]) for p in out["month_parts"]}
+    assert set(parts) == {"1–7", "8–14", "15–21", "22–end"}
+    assert all(v >= 0 for v in parts.values())
+    # 1-7 holds spend in Oct only; 22-end has none, so it is the lightest.
+    assert parts["22–end"] == 0
+    assert parts["1–7"] > parts["22–end"]
+    assert len(out["quiet_weekdays"]) == 2
+    avg = {w["weekday"]: Decimal(w["avg_spend"]) for w in out["weekdays"]}
+    quiet = out["quiet_weekdays"]
+    assert avg[quiet[0]] <= avg[quiet[1]] <= min(v for k, v in avg.items() if k not in quiet)
+
+
+def test_patterns_quiet_counts_purchase_days(client, db_session, test_user, test_account):
+    """A charge posted on the 2nd but bought on the 31st is not a no-spend 31st."""
+    _base(db_session, test_user, test_account, [10] * 19)  # Oct 1-19
+    db_session.add(models.Transaction(
+        user_id=test_user.id, account_id=test_account.id, date=date(2026, 11, 2),
+        purchase_date=date(2026, 10, 31), amount=Decimal("-40"), description="Late post"))
+    db_session.commit()
+    out = _get(client)
+    assert out["enough_history"] is True
+    assert out["no_spend_days"] == 366 - 20
+
+
+def test_patterns_not_enough_history_quiet_defaults(client):
+    out = _get(client)
+    assert out["no_spend_days"] == 0
+    assert out["quiet_weekdays"] == []

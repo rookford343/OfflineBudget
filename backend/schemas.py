@@ -2227,6 +2227,7 @@ class MonthPartStat(BaseModel):
     label: str
     big_days: int
     share: float
+    avg_spend: Decimal = Decimal("0")
 
 
 class DailyPatterns(BaseModel):
@@ -2239,6 +2240,8 @@ class DailyPatterns(BaseModel):
     month_parts: list[MonthPartStat] = []
     top_dates_of_month: list[int] = []
     top_days: list[DailySpendEntry] = []
+    no_spend_days: int = 0
+    quiet_weekdays: list[int] = []
 
 
 class CategoryMove(BaseModel):

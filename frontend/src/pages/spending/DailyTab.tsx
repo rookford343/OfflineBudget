@@ -86,7 +86,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
   const dayIso = openDay ? iso(ym.y, ym.m, openDay) : null;
   const { data: lines = [], isLoading: linesLoading } = useQuery<any[]>({
     queryKey: ["spending-daily-lines", dayIso, accountId, cardId, variableOnly],
-    queryFn: () => spendingApi.lineItems(dayIso!, dayIso!, accountId, cardId, 50, variableOnly),
+    queryFn: () => spendingApi.lineItems(dayIso!, dayIso!, accountId, cardId, 50, variableOnly, true),
     enabled: !!dayIso,
   });
 
@@ -134,6 +134,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
             </div>
             {switcher}
           </div>
+          <p className="text-xs text-gray-600 dark:text-[#b4bcc8] mb-2" data-testid="purchase-date-caption">Days are by purchase date, so a charge that posted later counts on the day it was made.</p>
           <YearCalendar year={year} accent={accent} accountId={accountId} cardId={cardId} variableOnly={variableOnly}
             onPick={(m, d) => goTo(year, m, d)} />
         </div>
@@ -176,6 +177,8 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
 
         {isLoading && <p className="py-6 text-center text-sm text-gray-400">Loading…</p>}
         {isError && <p className="py-6 text-center text-sm text-gray-400">Couldn't load daily spending.</p>}
+
+        <p className="text-xs text-gray-600 dark:text-[#b4bcc8] mb-2" data-testid="purchase-date-caption">Days are by purchase date, so a charge that posted later counts on the day it was made.</p>
 
         {raw && (
           <div className="grid grid-cols-7 gap-1 max-w-xl mx-auto">

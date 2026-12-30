@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { calendarGrid, patternHeadline, shade, yearMonths } from "./calendarGrid";
+import { calendarGrid, lightestPart, noSpendLine, patternHeadline, quietHeadline, shade, yearMonths } from "./calendarGrid";
 
 describe("calendarGrid", () => {
   test("Feb 2026 starts on a Sunday and has 28 cells", () => {
@@ -53,5 +53,33 @@ describe("patternHeadline", () => {
   test("tie goes to earliest weekday", () => {
     const w = wk([0, 0, 2, 0, 0, 0, 2]).map((x) => ({ ...x, share: x.big_days / 4 }));
     expect(patternHeadline(w)).toBe("Tuesdays are your biggest days — 50% of big-spend days");
+  });
+});
+
+describe("quiet-day helpers", () => {
+  const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const wk = names.map((name, weekday) => ({ weekday, name, avg_spend: String(10 + weekday) }));
+  const money = (v: number) => `$${v.toFixed(2)}`;
+  test("quietHeadline names the lightest weekday with the backend avg, formatted by the caller", () => {
+    expect(quietHeadline(wk, [4, 1], money)).toBe("Thursdays are your lightest days — about $14.00 on an average Thursday");
+  });
+  test("quietHeadline null without quiet weekdays or a matching row", () => {
+    expect(quietHeadline(wk, [], money)).toBeNull();
+    expect(quietHeadline([], [3], money)).toBeNull();
+  });
+  test("quietHeadline passes masked formatting through", () => {
+    expect(quietHeadline(wk, [0], () => "••••")).toBe("Sundays are your lightest days — about •••• on an average Sunday");
+  });
+  test("lightestPart picks the lowest avg_spend, earliest on ties", () => {
+    const parts = [
+      { label: "1–7", avg_spend: "20.00" }, { label: "8–14", avg_spend: "12.50" },
+      { label: "15–21", avg_spend: "12.50" }, { label: "22–end", avg_spend: "30.00" },
+    ];
+    expect(lightestPart(parts)).toEqual({ label: "8–14", avg: 12.5 });
+    expect(lightestPart([])).toBeNull();
+  });
+  test("noSpendLine pluralizes", () => {
+    expect(noSpendLine(1)).toBe("1 no-spend day in the last 12 months");
+    expect(noSpendLine(87)).toBe("87 no-spend days in the last 12 months");
   });
 });

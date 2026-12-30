@@ -35,3 +35,34 @@ export function patternHeadline(weekdays: { name: string; big_days: number; shar
   for (const w of weekdays) if (w.big_days > 0 && (!best || w.big_days > best.big_days)) best = w;
   return best ? `${best.name}s are your biggest days — ${Math.round(best.share * 100)}% of big-spend days` : null;
 }
+
+/**
+ * "Thursdays are your lightest days — about $X on an average Thursday" from the
+ * backend's lightest weekday (first of `quiet`) and its backend avg_spend. The
+ * caller supplies the (maskable) money formatter; no figure is computed here.
+ */
+export function quietHeadline(
+  weekdays: { weekday: number; name: string; avg_spend: string | number }[],
+  quiet: number[],
+  money: (v: number) => string,
+): string | null {
+  const w = weekdays.find((x) => x.weekday === quiet[0]);
+  if (!w) return null;
+  return `${w.name}s are your lightest days — about ${money(parseFloat(String(w.avg_spend)))} on an average ${w.name}`;
+}
+
+/** The part of the month with the lowest backend avg_spend (earliest on ties). */
+export function lightestPart(
+  parts: { label: string; avg_spend: string | number }[],
+): { label: string; avg: number } | null {
+  let best: { label: string; avg: number } | null = null;
+  for (const p of parts) {
+    const avg = parseFloat(String(p.avg_spend));
+    if (!best || avg < best.avg) best = { label: p.label, avg };
+  }
+  return best;
+}
+
+export function noSpendLine(n: number): string {
+  return `${n} no-spend ${n === 1 ? "day" : "days"} in the last 12 months`;
+}

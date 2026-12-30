@@ -94,6 +94,8 @@ class DailyPatterns:
     month_parts: list[dict] | None = None
     top_dates_of_month: list[int] | None = None
     top_days: list[tuple[date, Decimal, int]] | None = None
+    no_spend_days: int = 0
+    quiet_weekdays: list[int] | None = None
 
 
 def daily_patterns(db: Session, user_id: int, today: date, **filters) -> DailyPatterns:
@@ -106,7 +108,7 @@ def daily_patterns(db: Session, user_id: int, today: date, **filters) -> DailyPa
     days = daily_totals(db, user_id, start, today, **filters)
     spend = [(d, t, c) for d, t, c in days if t > 0]
     if len(spend) < PATTERN_MIN_SPEND_DAYS:
-        return DailyPatterns(False, start, today, None, 0, [], [], [], [])
+        return DailyPatterns(False, start, today, None, 0, [], [], [], [], 0, [])
 
     ordered = sorted(t for _, t, _ in spend)
     rank = -(-len(ordered) * BIG_DAY_PERCENTILE // 100)  # ceil, integer math
@@ -135,7 +137,12 @@ def daily_patterns(db: Session, user_id: int, today: date, **filters) -> DailyPa
     month_parts = []
     for label, lo, hi in MONTH_PARTS:
         count = sum(1 for d, _, _ in big if lo <= d.day <= hi)
-        month_parts.append({"label": label, "big_days": count, "share": count / n_big})
+        in_part = [t for d, t, _ in days if lo <= d.day <= hi]
+        avg = (sum(in_part, ZERO) / len(in_part)).quantize(Decimal("0.01")) if in_part else ZERO
+        month_parts.append({"label": label, "big_days": count, "share": count / n_big, "avg_spend": avg})
+
+    no_spend_days = sum(1 for _, t, _ in days if t <= 0)
+    quiet_weekdays = [w["weekday"] for w in sorted(weekdays, key=lambda w: (w["avg_spend"], w["weekday"]))[:2]]
 
     by_dom: dict[int, list] = {}
     for d, t, _ in big:
@@ -145,7 +152,8 @@ def daily_patterns(db: Session, user_id: int, today: date, **filters) -> DailyPa
     top_dates = sorted(by_dom, key=lambda k: (-by_dom[k][0], -by_dom[k][1], k))[:3]
 
     top_days = sorted(spend, key=lambda x: (-x[1], x[0]))[:5]
-    return DailyPatterns(True, start, today, threshold, n_big, weekdays, month_parts, top_dates, top_days)
+    return DailyPatterns(True, start, today, threshold, n_big, weekdays, month_parts, top_dates, top_days,
+                         no_spend_days, quiet_weekdays)
 
 
 def _category_month_totals(rows) -> dict[int, dict[tuple[int, int], Decimal]]:

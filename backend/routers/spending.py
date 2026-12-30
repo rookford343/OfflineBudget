@@ -197,6 +197,7 @@ def spending_daily_patterns(
         weekdays=p.weekdays or [], month_parts=p.month_parts or [],
         top_dates_of_month=p.top_dates_of_month or [],
         top_days=[schemas.DailySpendEntry(date=d, total=t, count=c) for d, t, c in p.top_days or []],
+        no_spend_days=p.no_spend_days, quiet_weekdays=p.quiet_weekdays or [],
     )
 
 

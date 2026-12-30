@@ -5,7 +5,7 @@ import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
 import { useIsDarkMode } from "../../store/theme";
 import { spendingChartTheme } from "../../lib/spendingChartTheme";
-import { patternHeadline } from "../../lib/calendarGrid";
+import { lightestPart, noSpendLine, patternHeadline, quietHeadline } from "../../lib/calendarGrid";
 
 interface Props {
   accountId?: number;
@@ -49,6 +49,9 @@ export default function DailyPatterns({ accountId, cardId, variableOnly, onPickD
     queryKey: ["spending-daily-patterns", accountId, cardId, variableOnly],
     queryFn: () => spendingApi.dailyPatterns(accountId, cardId, variableOnly),
   });
+
+  const quiet = data?.enough_history ? quietHeadline(data.weekdays, data.quiet_weekdays ?? [], money) : null;
+  const light = data?.enough_history ? lightestPart(data.month_parts) : null;
 
   return (
     <div className="card space-y-4" data-testid="daily-patterns">
@@ -110,6 +113,18 @@ export default function DailyPatterns({ accountId, cardId, variableOnly, onPickD
                 </button>
               ))}
             </div>
+          </section>
+
+          <section data-testid="quiet-days" className="space-y-1.5 border-t border-gray-200 dark:border-gray-700 pt-4">
+            <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8]">When you spend less</h3>
+            {quiet && <p className="text-sm font-medium text-gray-900 dark:text-[#e5e9f0]">{quiet}</p>}
+            {light && (
+              <p className="text-xs text-gray-600 dark:text-[#b4bcc8]">
+                Lightest stretch of the month: days {light.label} — about {money(light.avg)} a day.
+              </p>
+            )}
+            <p className="text-xs text-gray-600 dark:text-[#b4bcc8]">{noSpendLine(data.no_spend_days ?? 0)}</p>
+            <p className="text-xs text-gray-600 dark:text-[#b4bcc8]">Counted by purchase date.</p>
           </section>
         </>
       )}
