@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { splitGrouped } from "./recurringGroups";
+import { pickerSections, splitGrouped } from "./recurringGroups";
 
 const it = (id: number) => ({ id });
 const g = (list: string, category_id: number, name: string, item_ids: number[]) => ({
@@ -32,5 +32,24 @@ describe("splitGrouped", () => {
     const r = splitGrouped([it(5)], [g("checking", 9, "Subs", [1])], "checking");
     expect(r.groups).toEqual([]);
     expect(r.rest.map((i) => i.id)).toEqual([5]);
+  });
+});
+
+describe("pickerSections", () => {
+  const tree = [
+    { id: 1, name: "Wants", type: "expense", parent_id: null, children: [
+      { id: 3, name: "Subscriptions", type: "expense", parent_id: 1 },
+      { id: 4, name: "Dining", type: "expense", parent_id: 1 },
+    ] },
+    { id: 2, name: "Necessities", type: "expense", parent_id: null, children: [] },
+    { id: 5, name: "Pay", type: "income", parent_id: null, children: [] },
+  ];
+  test("flattens the nested tree and lists subcategories under their parent", () => {
+    const s = pickerSections(tree);
+    expect(s.map((x) => x.parent.name)).toEqual(["Necessities", "Wants"]);
+    expect(s[1].children.map((c) => c.name)).toEqual(["Dining", "Subscriptions"]);
+  });
+  test("skips income categories", () => {
+    expect(pickerSections(tree).some((x) => x.parent.name === "Pay")).toBe(false);
   });
 });

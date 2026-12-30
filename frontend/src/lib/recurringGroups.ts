@@ -27,3 +27,32 @@ export function splitGrouped<T extends { id: number }>(
   }
   return { groups, rest: items.filter((i) => !grouped.has(i.id)) };
 }
+
+interface PickerCategory {
+  id: number;
+  name: string;
+  type: string;
+  parent_id?: number | null;
+  children?: PickerCategory[];
+  [k: string]: any;
+}
+
+/** Sections for the "Choose groups" picker. `GET /categories` returns a tree
+ *  (top-level rows with nested `children`), so flatten it first, then keep
+ *  expense categories only, parents first with their children under them. */
+export function pickerSections(categories: PickerCategory[]): { parent: PickerCategory; children: PickerCategory[] }[] {
+  const seen = new Set<number>();
+  const flat: PickerCategory[] = [];
+  for (const c of categories) {
+    for (const x of [c, ...(c.children ?? [])]) {
+      if (!seen.has(x.id)) { seen.add(x.id); flat.push(x); }
+    }
+  }
+  const byName = (a: PickerCategory, b: PickerCategory) => String(a.name).localeCompare(String(b.name));
+  const expense = flat.filter((c) => c.type === "expense");
+  const ids = new Set(expense.map((c) => c.id));
+  return expense
+    .filter((c) => !c.parent_id || !ids.has(c.parent_id))
+    .sort(byName)
+    .map((parent) => ({ parent, children: expense.filter((c) => c.parent_id === parent.id).sort(byName) }));
+}

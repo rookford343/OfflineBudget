@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Layers } from "lucide-react";
 import { categoriesApi } from "../api";
+import { pickerSections } from "../lib/recurringGroups";
 
 /** "Choose groups": checklist of every expense category. A checked category
  *  becomes a collapsible group of the items filed directly on it (no parent
@@ -11,15 +12,7 @@ export default function RecurringGroupPicker() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const { data: categories = [] } = useQuery<any[]>({ queryKey: ["categories"], queryFn: categoriesApi.list });
-  const byName = (a: any, b: any) => String(a.name).localeCompare(String(b.name));
-  const expense = categories.filter((c: any) => c.type === "expense");
-  const ids = new Set(expense.map((c: any) => c.id));
-  // Top-level categories, plus any child whose parent is missing/non-expense.
-  const tops = expense.filter((c: any) => !c.parent_id || !ids.has(c.parent_id)).sort(byName);
-  const sections = tops.map((p: any) => ({
-    parent: p,
-    children: expense.filter((c: any) => c.parent_id === p.id).sort(byName),
-  }));
+  const sections = pickerSections(categories);
   const mut = useMutation({
     mutationFn: ({ id, on }: { id: number; on: boolean }) => categoriesApi.update(id, { recurring_group: on }),
     onSettled: () => {
