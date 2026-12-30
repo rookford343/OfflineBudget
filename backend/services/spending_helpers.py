@@ -104,6 +104,7 @@ def merchant_totals(
     card_id: int | None = None,
     category_ids: list[int] | None = None,
     limit: int = 50,
+    variable_only: bool = False,
 ) -> list[tuple[str, Decimal, int]]:
     """Returns [(name, total, count), ...] sorted by total descending.
 
@@ -114,6 +115,7 @@ def merchant_totals(
     """
     from backend.services.merchant_normalizer import build_alias_map, display_name
     from backend.services.real_spend import classified_rows
+    from backend.services.spending_variable import constant_predicate
 
     totals: dict[str, Decimal] = {}
     counts: dict[str, int] = {}
@@ -121,9 +123,12 @@ def merchant_totals(
     # split across 138 strings totalling $6,762 in 2026 and never surfaced.
     alias_map = build_alias_map(db, user_id)
     wanted = set(category_ids) if category_ids is not None else None
+    is_constant = constant_predicate(db, user_id) if variable_only else None
 
     for r in classified_rows(db, user_id, start, end, account_id=account_id, card_id=card_id):
         if r.verdict.kind != "spend":
+            continue
+        if is_constant is not None and is_constant(r):
             continue
         # Narrowing to a category set is what lets the Budget page ask "which
         # merchants made up Subscriptions this month?" through this function

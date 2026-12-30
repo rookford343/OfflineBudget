@@ -10,6 +10,7 @@ from backend import schemas
 from backend.dependencies import get_db, get_current_user
 from backend.services.spending_helpers import merchant_totals
 from backend.services.real_spend import ClassifiedRow, classified_rows
+from backend.services.spending_variable import spend_rows
 from backend.services.summary_generator import generate_monthly_digest, generate_weekly_digest
 from backend.services.budget_snapshot import compute_budget_snapshot
 from backend.services.recent_activity import get_recent_activity
@@ -71,10 +72,9 @@ router = APIRouter(prefix="/spending", tags=["spending"])
 
 
 def _spend_rows(db: Session, user_id: int, start: date, end: date, **filters) -> list[ClassifiedRow]:
-    """Rows the real-spending rule (services/real_spend.py) calls spend, with
-    their signed amounts (refunds negative). Every Spending page chart reads
-    through this, so a bar, its drill-down and the category view agree."""
-    return [r for r in classified_rows(db, user_id, start, end, **filters) if r.verdict.kind == "spend"]
+    """Thin alias of services.spending_variable.spend_rows (one definition of
+    the spend-row logic); accepts `variable_only` through **filters."""
+    return spend_rows(db, user_id, start, end, **filters)
 
 
 @router.get("/monthly", response_model=list[schemas.MonthlySpendingEntry])
@@ -83,11 +83,12 @@ def spending_monthly(
     end: date = Query(...),
     account_id: Optional[int] = None,
     card_id: Optional[int] = None,
+    variable_only: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
     results: dict[str, dict] = {}
-    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id):
+    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only):
         month = r.row.date.strftime("%Y-%m")
         bucket = results.setdefault(month, {"checking": Decimal("0"), "cards": Decimal("0")})
         bucket["checking" if r.source == "checking" else "cards"] += r.verdict.amount
@@ -114,6 +115,7 @@ def spending_line_items(
     account_id: Optional[int] = None,
     card_id: Optional[int] = None,
     limit: int = 25,
+    variable_only: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
@@ -127,7 +129,7 @@ def spending_line_items(
     not two similar ones.
     """
     items: list[schemas.SpendingLineItem] = []
-    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id):
+    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only):
         if r.source == "checking":
             description = r.row.description or "(no description)"
         else:
@@ -158,6 +160,7 @@ def spending_monthly_by_category(
     end: date = Query(...),
     account_id: Optional[int] = None,
     card_id: Optional[int] = None,
+    variable_only: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
@@ -175,7 +178,7 @@ def spending_monthly_by_category(
         return None if c is None else c.id
 
     results: dict[str, dict[int, Decimal]] = {}
-    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id):
+    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only):
         if not r.category_id:
             continue
         tc = group_id(r.category_id)
@@ -251,6 +254,7 @@ def spending_by_category(
     end: date = Query(...),
     account_id: Optional[int] = None,
     card_id: Optional[int] = None,
+    variable_only: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
@@ -266,7 +270,7 @@ def spending_by_category(
     # Build sub-category -> {source_label: amount} from the real-spending
     # rule: refunds net, so a line (and its breakdown) can go negative.
     sub_breakdown: dict[int, dict[str, Decimal]] = {}
-    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id):
+    for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only):
         if not r.category_id:
             continue
         label = "Checking" if r.source == "checking" else card_map.get(r.row.card_id, "Credit Card")
@@ -598,10 +602,11 @@ def spending_by_merchant(
     account_id: Optional[int] = None,
     card_id: Optional[int] = None,
     limit: int = Query(default=50, le=200),
+    variable_only: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
-    ranked = merchant_totals(db, user.id, start, end, account_id=account_id, card_id=card_id, limit=limit)
+    ranked = merchant_totals(db, user.id, start, end, account_id=account_id, card_id=card_id, limit=limit, variable_only=variable_only)
     return [schemas.MerchantSpendingEntry(name=name, total=total, count=count) for name, total, count in ranked]
 
 
