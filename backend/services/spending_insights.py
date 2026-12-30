@@ -1,0 +1,178 @@
+"""Spending-tab insights: a per-day total and "what changed this month".
+
+Context only. Both read the same spend rows every Spending chart reads
+(services/spending_variable.spend_rows), so they agree with the bars and
+drill-downs. Nothing here feeds the forecast, Safety Margin, Left to Spend,
+budgets, digests or emails.
+"""
+from __future__ import annotations
+
+import calendar
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal
+
+from sqlalchemy.orm import Session
+
+from backend import models
+from backend.services.merchant_normalizer import build_alias_map, display_name
+from backend.services.spending_variable import spend_rows
+
+ZERO = Decimal("0")
+HOT_MIN_DOLLARS = Decimal("25")
+HOT_MIN_PCT = 0.20
+HISTORY_MONTHS = 6
+MIN_HISTORY_MONTHS = 3
+NEW_MERCHANT_LOOKBACK_MONTHS = 12
+MAX_HOT, MAX_COOLING, MAX_NEW_MERCHANTS = 2, 1, 3
+
+
+@dataclass
+class CategoryMove:
+    category_id: int
+    category_name: str
+    color: str | None
+    actual: Decimal
+    average: Decimal
+    delta: Decimal
+    pct: float
+
+
+@dataclass
+class MonthInsights:
+    hot: list[CategoryMove]
+    cooling: list[CategoryMove]
+    new_merchants: list[tuple[str, Decimal, int]]  # (name, total, charge count)
+    largest: object | None  # a ClassifiedRow
+
+
+def _shift_month(year: int, month: int, delta: int) -> tuple[int, int]:
+    index = year * 12 + (month - 1) + delta
+    return index // 12, index % 12 + 1
+
+
+def _month_bounds(year: int, month: int) -> tuple[date, date]:
+    return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+
+
+def daily_totals(
+    db: Session, user_id: int, start: date, end: date, **filters,
+) -> list[tuple[date, Decimal, int]]:
+    """[(day, net total, charge count)] for every day in [start, end], zero
+    filled. Refunds net against the day's total; `count` counts charges only."""
+    totals: defaultdict[date, Decimal] = defaultdict(Decimal)
+    counts: defaultdict[date, int] = defaultdict(int)
+    for r in spend_rows(db, user_id, start, end, **filters):
+        totals[r.row.date] += r.verdict.amount
+        if r.verdict.amount > 0:
+            counts[r.row.date] += 1
+    days = (end - start).days + 1
+    return [
+        (d, totals.get(d, ZERO), counts.get(d, 0))
+        for d in (start + timedelta(days=i) for i in range(days))
+    ]
+
+
+def _category_month_totals(rows) -> dict[int, dict[tuple[int, int], Decimal]]:
+    out: dict[int, dict[tuple[int, int], Decimal]] = {}
+    for r in rows:
+        if r.category_id is None:
+            continue
+        key = (r.row.date.year, r.row.date.month)
+        bucket = out.setdefault(r.category_id, defaultdict(Decimal))
+        bucket[key] += r.verdict.amount
+    return out
+
+
+def _category_moves(
+    db: Session, user_id: int, year: int, month: int, today: date, month_rows, **filters,
+) -> tuple[list[CategoryMove], list[CategoryMove]]:
+    first = _shift_month(year, month, -HISTORY_MONTHS)
+    history_start = date(first[0], first[1], 1)
+    prior_end = _month_bounds(*_shift_month(year, month, -1))[1]
+    history = _category_month_totals(spend_rows(db, user_id, history_start, prior_end, **filters))
+    current = _category_month_totals(month_rows).copy()
+
+    in_progress = (today.year, today.month) == (year, month)
+    fraction = Decimal(today.day) / Decimal(calendar.monthrange(year, month)[1]) if in_progress else Decimal(1)
+
+    names = {
+        c.id: c for c in db.query(models.Category).filter(models.Category.user_id == user_id)
+    }
+    moves: list[CategoryMove] = []
+    for category_id, months in history.items():
+        category = names.get(category_id)
+        if category is None:
+            continue
+        # Full months the category has history for, up to the six before this one.
+        earliest = min(months)
+        span = (year * 12 + month) - (earliest[0] * 12 + earliest[1])
+        if span < MIN_HISTORY_MONTHS:
+            continue
+        average = sum(months.values(), ZERO) / span * fraction
+        if average <= 0:
+            continue
+        actual = current.get(category_id, {}).get((year, month), ZERO)
+        delta = actual - average
+        moves.append(CategoryMove(
+            category_id=category_id, category_name=category.name, color=category.color,
+            actual=actual, average=average, delta=delta, pct=float(delta / average),
+        ))
+    hot = sorted(
+        (m for m in moves if m.delta >= HOT_MIN_DOLLARS and m.pct >= HOT_MIN_PCT),
+        key=lambda m: m.delta, reverse=True,
+    )[:MAX_HOT]
+    cooling = sorted(
+        (m for m in moves if m.delta <= -HOT_MIN_DOLLARS and m.pct <= -HOT_MIN_PCT),
+        key=lambda m: m.delta,
+    )[:MAX_COOLING]
+    return hot, cooling
+
+
+def _merchant_key(r, alias_map) -> str:
+    raw = r.row.description if r.source == "checking" else r.row.merchant
+    return display_name(raw, alias_map)
+
+
+def _new_merchants(db, user_id, year, month, month_rows, **filters) -> list[tuple[str, Decimal, int]]:
+    alias_map = build_alias_map(db, user_id)
+    first = _shift_month(year, month, -NEW_MERCHANT_LOOKBACK_MONTHS)
+    month_start = date(year, month, 1)
+    seen_before = {
+        _merchant_key(r, alias_map)
+        for r in spend_rows(db, user_id, date(first[0], first[1], 1), month_start - timedelta(days=1), **filters)
+        if r.verdict.amount > 0
+    }
+    totals: defaultdict[str, Decimal] = defaultdict(Decimal)
+    counts: defaultdict[str, int] = defaultdict(int)
+    for r in month_rows:
+        key = _merchant_key(r, alias_map)
+        totals[key] += r.verdict.amount
+        if r.verdict.amount > 0:
+            counts[key] += 1
+    fresh = [
+        (name, totals[name], count) for name, count in counts.items()
+        if name not in seen_before and totals[name] > 0
+    ]
+    fresh.sort(key=lambda t: t[1], reverse=True)
+    return fresh[:MAX_NEW_MERCHANTS]
+
+
+def month_insights(
+    db: Session, user_id: int, year: int, month: int, today: date, **filters,
+) -> MonthInsights:
+    """What changed in a month: categories running hot or cooling off against
+    their average of the prior full months, merchants seen for the first time
+    in a year, and the single largest charge. `filters` (account_id, card_id,
+    variable_only) apply to every read so the pieces agree with each other."""
+    start, end = _month_bounds(year, month)
+    month_rows = spend_rows(db, user_id, start, end, **filters)
+    hot, cooling = _category_moves(db, user_id, year, month, today, month_rows, **filters)
+    charges = [r for r in month_rows if r.verdict.amount > 0]
+    largest = max(charges, key=lambda r: r.verdict.amount, default=None)
+    return MonthInsights(
+        hot=hot, cooling=cooling,
+        new_merchants=_new_merchants(db, user_id, year, month, month_rows, **filters),
+        largest=largest,
+    )

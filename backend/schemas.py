@@ -2208,6 +2208,29 @@ class SpendingLineItem(BaseModel):
     source: str  # "checking" | "card"
 
 
+class DailySpendEntry(BaseModel):
+    date: date_type
+    total: Decimal
+    count: int  # charges only; refunds net into `total`
+
+
+class CategoryMove(BaseModel):
+    category_id: int
+    category_name: str
+    color: Optional[str] = None
+    actual: Decimal
+    average: Decimal  # prorated when the month is the current one
+    delta: Decimal
+    pct: float
+
+
+class SpendingInsights(BaseModel):
+    hot: list[CategoryMove]
+    cooling: list[CategoryMove]
+    new_merchants: list[MerchantSpendingEntry]
+    largest: Optional[SpendingLineItem] = None
+
+
 class RecentActivityItem(BaseModel):
     """One row for the Dashboard's 'Recent transactions' card -- a newest-
     first merge of checking + card activity. Same transfer/card-payoff

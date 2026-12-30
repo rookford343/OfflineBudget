@@ -11,6 +11,7 @@ from backend.dependencies import get_db, get_current_user
 from backend.services.spending_helpers import merchant_totals
 from backend.services.real_spend import ClassifiedRow, classified_rows
 from backend.services.spending_variable import spend_rows
+from backend.services.spending_insights import daily_totals, month_insights
 from backend.services.summary_generator import generate_monthly_digest, generate_weekly_digest
 from backend.services.budget_snapshot import compute_budget_snapshot
 from backend.services.recent_activity import get_recent_activity
@@ -130,17 +131,69 @@ def spending_line_items(
     """
     items: list[schemas.SpendingLineItem] = []
     for r in _spend_rows(db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only):
-        if r.source == "checking":
-            description = r.row.description or "(no description)"
-        else:
-            description = r.row.merchant or "(no merchant)"
-        items.append(schemas.SpendingLineItem(
-            date=r.row.date, description=description,
-            amount=r.verdict.amount, source=r.source,
-        ))
+        items.append(_line_item(r))
 
     items.sort(key=lambda i: i.amount, reverse=True)
     return items[:limit]
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _line_item(r: ClassifiedRow) -> schemas.SpendingLineItem:
+    if r.source == "checking":
+        description = r.row.description or "(no description)"
+    else:
+        description = r.row.merchant or "(no merchant)"
+    return schemas.SpendingLineItem(
+        date=r.row.date, description=description, amount=r.verdict.amount, source=r.source,
+    )
+
+
+@router.get("/daily", response_model=list[schemas.DailySpendEntry])
+def spending_daily(
+    start: date = Query(...),
+    end: date = Query(...),
+    account_id: Optional[int] = None,
+    card_id: Optional[int] = None,
+    variable_only: bool = False,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    """Net spend per day over [start, end], every day present (zero filled)."""
+    if end < start:
+        raise HTTPException(status_code=400, detail="end must not be before start")
+    if (end - start).days > 365:
+        raise HTTPException(status_code=400, detail="range is limited to 366 days")
+    return [
+        schemas.DailySpendEntry(date=d, total=total, count=count)
+        for d, total, count in daily_totals(
+            db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only)
+    ]
+
+
+@router.get("/insights", response_model=schemas.SpendingInsights)
+def spending_insights(
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    account_id: Optional[int] = None,
+    card_id: Optional[int] = None,
+    variable_only: bool = False,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    """What changed this month: hot / cooling categories, new merchants and the
+    largest charge. Context only; feeds no budget figure."""
+    result = month_insights(
+        db, user.id, year, month, _today(),
+        account_id=account_id, card_id=card_id, variable_only=variable_only)
+    return schemas.SpendingInsights(
+        hot=[schemas.CategoryMove(**vars(m)) for m in result.hot],
+        cooling=[schemas.CategoryMove(**vars(m)) for m in result.cooling],
+        new_merchants=[schemas.MerchantSpendingEntry(name=n, total=t, count=c) for n, t, c in result.new_merchants],
+        largest=_line_item(result.largest) if result.largest is not None else None,
+    )
 
 
 @router.get("/recent", response_model=list[schemas.RecentActivityItem])
