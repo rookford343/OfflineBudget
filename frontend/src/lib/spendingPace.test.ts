@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cumulative, pacePoints, projection } from "./spendingPace";
+import { cumulative, pacePoints, paceLabel, projection } from "./spendingPace";
 
 function month(year: number, m: number, days: number, each = 1) {
   return Array.from({ length: days }, (_, i) => ({
@@ -52,5 +52,20 @@ describe("projection", () => {
     const p = projection(300, 10, 30, 800, "Nov")!;
     expect(p.diff).toBe(100);
     expect(p.label).toContain("more");
+  });
+});
+
+describe("paceLabel", () => {
+  test("no spending yet when nothing spent", () => {
+    expect(paceLabel(0, null)).toEqual({ text: "No spending yet", tone: "neutral" });
+  });
+  test("nothing when spent but no projection", () => {
+    expect(paceLabel(50, null)).toBeNull();
+  });
+  test("projection label and tone", () => {
+    const less = projection(300, 10, 30, 1000, "Nov")!;
+    expect(paceLabel(300, less)).toEqual({ text: less.label, tone: "less" });
+    const more = projection(300, 10, 30, 800, "Nov")!;
+    expect(paceLabel(300, more)?.tone).toBe("more");
   });
 });

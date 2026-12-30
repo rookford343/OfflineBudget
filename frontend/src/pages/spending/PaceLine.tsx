@@ -5,7 +5,7 @@ import { spendingApi } from "../../api";
 import { fmt } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
-import { cumulative, pacePoints, projection } from "../../lib/spendingPace";
+import { cumulative, pacePoints, paceLabel, projection } from "../../lib/spendingPace";
 
 interface Props {
   accountId?: number;
@@ -71,10 +71,12 @@ export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
 
   if (!calc) return null;
   const { points, spent, prevName, proj } = calc;
-  const lessThan = proj ? proj.diff < 0 : true;
-  const pillCls = lessThan
-    ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300"
-    : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300";
+  const pill = paceLabel(spent, proj);
+  const pillCls = {
+    less: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300",
+    more: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
+    neutral: "bg-gray-100 text-gray-700 dark:bg-gray-700/50 dark:text-[#c4ccd8]",
+  };
 
   return (
     <div className="card">
@@ -85,9 +87,9 @@ export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
             <span className="tabular-nums font-medium text-gray-900 dark:text-[#c4ccd8]">{money(spent)}</span> spent so far
           </p>
         </div>
-        {proj && (
-          <span className={`text-xs font-medium rounded-full px-3 py-1 ${pillCls}`}>
-            {maskMoneyText(hidden, proj.label)}
+        {pill && (
+          <span className={`text-xs font-medium rounded-full px-3 py-1 ${pillCls[pill.tone]}`}>
+            {maskMoneyText(hidden, pill.text)}
           </span>
         )}
       </div>

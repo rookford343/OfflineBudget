@@ -52,3 +52,13 @@ export function projection(
   const dir = diff < 0 ? "less" : "more";
   return { projected, diff, label: `On pace for ${fmt(Math.abs(diff))} ${dir} than ${prevMonthLabel}` };
 }
+
+/** The pill under the pace header: projection copy, "No spending yet" at zero, else nothing. */
+export function paceLabel(
+  spentSoFar: number,
+  proj: { diff: number; label: string } | null,
+): { text: string; tone: "less" | "more" | "neutral" } | null {
+  if (proj) return { text: proj.label, tone: proj.diff < 0 ? "less" : "more" };
+  if (spentSoFar === 0) return { text: "No spending yet", tone: "neutral" };
+  return null;
+}
