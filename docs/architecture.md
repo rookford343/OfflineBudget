@@ -356,7 +356,7 @@ Content-Length and again while the body streams, before any parsing or spooling.
 
 ## Spending insights (context only)
 
-The spending-insights endpoints (daily totals, what-changed, pace, history, and the optional `variable_only` filter on the existing spending endpoints) are read-only context for the Spending page. No headline figure reads them. `variable_only` defaults to off, so existing output is unchanged, and it never touches `classified_rows` in `services/real_spend.py`. The constant-expense rule: a line is constant unless it is linked to a Recurring item marked "amount varies", and then only if its own category is non-discretionary or it is linked to a Recurring item.
+The spending-insights endpoints (daily totals, what-changed, pace, history, and the optional `variable_only` filter on the existing spending endpoints) are read-only context for the Spending page. No headline figure reads them. `variable_only` defaults to off, so existing output is unchanged, and it never touches `classified_rows` in `services/real_spend.py`. The constant-expense rule: a spending line is constant if and only if it is NOT linked to a Recurring item marked "amount varies", AND either its own category is non-discretionary (fixed) or it is linked to any Recurring item. Uncategorized lines with no Recurring link are variable.
 
 ## Decisions log
 
