@@ -115,7 +115,7 @@ export default function Spending() {
   const selectedCardId    = sourceKey.startsWith("card-")    ? parseInt(sourceKey.replace("card-", ""))    : undefined;
 
   // Follows the toggle: feeds the category chart and category list.
-  const { data: overview, isLoading: overviewLoading } = useQuery({
+  const { data: overview, isLoading: overviewLoading, isPlaceholderData: overviewStale } = useQuery({
     queryKey: ["spending-overview", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.byCategory(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
@@ -145,7 +145,7 @@ export default function Spending() {
     enabled: !!start && !!end && singleSource,
   });
 
-  const { data: monthly = [] } = useQuery({
+  const { data: monthly = [], isPlaceholderData: monthlyStale } = useQuery({
     queryKey: ["spending-monthly", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.monthly(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
@@ -170,10 +170,11 @@ export default function Spending() {
     enabled: activeTab === "merchants" && !!start && !!end,
   });
 
-  const { data: monthlyByCat = [] } = useQuery({
+  const { data: monthlyByCat = [], isPlaceholderData: byCatStale } = useQuery({
     queryKey: ["spending-monthly-by-cat", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.monthlyByCategory(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
+    placeholderData: keepPreviousData,
   });
 
   // All unique top-level categories that appear in the monthly-by-cat data
@@ -248,13 +249,17 @@ export default function Spending() {
   // Overview's Top Merchants panel. Its own query so it follows the page's
   // date range and source filter, and stays loaded on the Overview tab rather
   // than only when the Merchants tab is open.
-  const { data: overviewMerchantsRaw = [] } = useQuery<any[]>({
+  const { data: overviewMerchantsRaw = [], isPlaceholderData: merchantsStale } = useQuery<any[]>({
     queryKey: ["spending-merchants-overview", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.byMerchant(start, end, selectedAccountId ?? undefined, selectedCardId ?? undefined, 8, hideConstant),
     enabled: activeTab === "overview" && !!start && !!end,
     placeholderData: keepPreviousData,
   });
   const overviewMerchants = overviewMerchantsRaw.slice(0, 8);
+  // A filter change keeps the old figures on screen while the new ones load:
+  // dim the filtered cards and say so, so stale numbers are never read as current.
+  const updating = overviewStale || monthlyStale || byCatStale || merchantsStale;
+  const updatingCls = `transition-opacity motion-reduce:transition-none ${updating ? "opacity-60" : ""}`;
 
   // Month drill-down: click a bar to see what actually drove that month.
   const [drillMonth, setDrillMonth] = useState<string | null>(null);
@@ -518,6 +523,7 @@ export default function Spending() {
             />
             Hide constant expenses
           </label>
+          {updating && <span role="status" className="text-xs text-gray-500 dark:text-[#8f99a8]">Updating…</span>}
           <select className="input w-auto" value={sourceKey} onChange={e => { setSourceKey(e.target.value); setCatFilter(null); }}>
             <option value="all">All Sources</option>
             {byName(checkingAccounts).map((a: any) => <option key={`account-${a.id}`} value={`account-${a.id}`}>{a.name}</option>)}
@@ -703,7 +709,7 @@ export default function Spending() {
 
           {/* Total monthly bar chart + average */}
           {barData.length > 1 && (
-            <div className="card">
+            <div className={`card ${updatingCls}`}>
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8]">Monthly Spending</h3>
                 <div className="flex items-center gap-3">
@@ -743,7 +749,7 @@ export default function Spending() {
           {/* Month drill-down. Answers "why was that month high?" in place,
               instead of making you re-derive it from the Transactions page. */}
           {drillMonth && (
-            <div className="card border-indigo-200 dark:border-indigo-900/60">
+            <div className={`card border-indigo-200 dark:border-indigo-900/60 ${updatingCls}`}>
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8]">
@@ -801,7 +807,7 @@ export default function Spending() {
 
           {/* Monthly by category stacked chart */}
           {stackedData.length > 0 && allTopCats.length > 0 && (
-            <div className="card">
+            <div className={`card ${updatingCls}`}>
               <div className="flex flex-wrap items-center gap-3 mb-4">
                 <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8]">Spending by Category</h3>
                 <div className="flex flex-wrap gap-1.5 ml-auto">
@@ -885,7 +891,7 @@ export default function Spending() {
               Spending drill-down above -- click a segment again, or the ✕,
               to close. */}
           {drillCat && (
-            <div className="card border-indigo-200 dark:border-indigo-900/60">
+            <div className={`card border-indigo-200 dark:border-indigo-900/60 ${updatingCls}`}>
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8]">
@@ -940,7 +946,7 @@ export default function Spending() {
               Overview, and the actionable one -- categories tell you Groceries
               is high, merchants tell you where it went. */}
           {overviewMerchants.length > 0 && (
-            <div className="card">
+            <div className={`card ${updatingCls}`}>
               <div className="flex items-baseline justify-between mb-3">
                 <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8]">Top Merchants</h3>
                 <button onClick={() => setActiveTab("merchants")}
@@ -977,7 +983,7 @@ export default function Spending() {
               under Necessities/Wants/Charity -- the question is which
               category ran hot, and the bucket it belongs to is a label, not
               the grouping. */}
-          <div className="card">
+          <div className={`card ${updatingCls}`}>
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8]">Spending by Category</h3>
               <span className="text-xs text-gray-400 dark:text-[#8f99a8]">{budgetCategories.length} categories</span>

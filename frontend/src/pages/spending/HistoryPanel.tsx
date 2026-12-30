@@ -24,6 +24,7 @@ interface History {
   name: string;
   months: { month: string; total: string }[];
   average: string | null;
+  pace_average?: string | null;
   top: { name: string; total: string; count: number }[] | null;
   recent: { date: string; description: string; amount: string; source: string }[] | null;
 }
@@ -66,7 +67,9 @@ export default function HistoryPanel({ target, accountId, cardId, variableOnly, 
   const rows = (data?.months ?? []).map((m) => ({ month: m.month, label: monthAbbr(m.month), total: parseFloat(m.total) }));
   const avg = data?.average != null ? parseFloat(data.average) : null;
   const current = rows.length ? rows[rows.length - 1] : null;
-  const pct = current ? vsAveragePct(current.total, avg) : null;
+  // The pill uses the same prorated basis as What changed; the dashed line keeps the plain average.
+  const pace = data?.pace_average != null ? parseFloat(data.pace_average) : null;
+  const pct = current ? vsAveragePct(current.total, pace) : null;
 
   return (
     <div ref={panelRef} className="card scroll-mt-4" data-testid="history-panel">
@@ -84,7 +87,7 @@ export default function HistoryPanel({ target, accountId, cardId, variableOnly, 
                   : "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300"
               }`}
             >
-              {pct > 0 ? "+" : ""}{pct}% vs avg
+              {pct > 0 ? "+" : ""}{pct}% vs usual
             </span>
           )}
           <button onClick={onClose} aria-label="Close history" className="btn-ghost p-1 text-gray-400 hover:text-gray-600">

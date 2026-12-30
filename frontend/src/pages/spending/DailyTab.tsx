@@ -51,7 +51,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
   // The month total is the backend's own figure (same call as the Monthly bar
   // and the pace line), so all three agree for the same filters.
   const monthStart = iso(ym.y, ym.m, 1);
-  const { data: monthlyRows } = useQuery<any[]>({
+  const { data: monthlyRows, isLoading: totalLoading, isError: totalError } = useQuery<any[]>({
     queryKey: ["spending-monthly", monthStart, monthEndForQuery(ym.y, ym.m, now), accountId, cardId, variableOnly],
     queryFn: () => spendingApi.monthly(monthStart, monthEndForQuery(ym.y, ym.m, now), accountId, cardId, variableOnly),
   });
@@ -96,8 +96,15 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
             </button>
           </div>
           <div className="text-right text-sm">
-            <div className="font-semibold tabular-nums text-gray-900 dark:text-[#c4ccd8]">{money(stats.total)}</div>
-            <div className="text-xs text-gray-500 dark:text-[#8f99a8] tabular-nums">{money(stats.avg)} / day{variableOnly ? " · variable only" : ""}</div>
+            {/* Never $0 for "not loaded": the backend total may still be in flight or failed. */}
+            {totalError ? (
+              <div className="text-xs text-gray-500 dark:text-[#8f99a8]">Couldn't load total</div>
+            ) : (
+              <>
+                <div className="font-semibold tabular-nums text-gray-900 dark:text-[#c4ccd8]">{totalLoading ? "—" : money(stats.total)}</div>
+                <div className="text-xs text-gray-500 dark:text-[#8f99a8] tabular-nums">{totalLoading ? "—" : money(stats.avg)} / day{variableOnly ? " · variable only" : ""}</div>
+              </>
+            )}
           </div>
         </div>
 
@@ -105,7 +112,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
         {isError && <p className="py-6 text-center text-sm text-gray-400">Couldn't load daily spending.</p>}
 
         {raw && (
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-7 gap-1 max-w-xl mx-auto">
             {WEEKDAYS.map((w, i) => (
               <div key={i} className="text-center text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400 pb-1">{w}</div>
             ))}
