@@ -32,13 +32,13 @@ The Spending page is for seeing where money goes. It is context only: nothing he
 
 **Hide constant expenses.** A switch next to the source picker, on by default and remembered in your browser. A charge counts as constant when it is a fixed bill, such as the mortgage or a subscription. That means it sits in a fixed (non-discretionary) category, or it is linked to a Recurring item. The exception is any Recurring item marked "amount varies" (electric, water, gas). Those always stay visible, because they change month to month and are worth watching. Charges with no category and no Recurring link count as variable, so a subscription that is neither in a fixed category nor linked to a Recurring item will still show. To hide it, link it to its Recurring item. Turn the switch off to see everything.
 
-**Pace line.** Cumulative spending this month against last month, lined up by day number, with a rough projection for the month's end.
+**Pace line.** Cumulative spending this month against last month, lined up by day number, with a rough projection for the month's end. The "spent so far" figure matches this month's bar in the Monthly chart.
 
 **What changed.** Cards that call out categories running hotter or cooling off compared with their recent monthly average, and merchants you have not paid in the past year.
 
 **Detail panels.** Click a category or merchant to open a 12-month history with the average and its top merchants.
 
-**Daily tab.** A month calendar where darker days mean more spending. Use the arrows to move between months (you cannot go past the current one). The header shows the month total and the daily average. Click a day to list its charges, and click it again to close the list. On a phone the calendar shows only the day numbers; touch a day for its amount. The tab follows the source picker and the constant-expense switch. With balances hidden, every amount is hidden too.
+**Daily tab.** A month calendar where darker days mean more spending. Use the arrows to move between months (you cannot go past the current one). The header shows the month total (the same figure as the Monthly chart and the pace line) and the daily average, which divides by the days so far this month or by the full length of a past month. Click a day to list its charges under the calendar, headed by that day's date, total and charge count, and click it again to close the list. On a phone the calendar shows only the day numbers; touch a day for its amount. The tab follows the source picker and the constant-expense switch. With balances hidden, every amount is hidden too.
 
 ## Import your Amazon orders
 

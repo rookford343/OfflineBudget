@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer } from "recharts";
 import { X } from "lucide-react";
@@ -47,6 +48,13 @@ export default function HistoryPanel({ target, accountId, cardId, variableOnly, 
   const avgStroke = dark ? "#c4ccd8" : "#4b5563";
 
   const key = target.kind === "category" ? target.id : target.name;
+
+  // Bring the panel into view whenever it opens or switches target, from any opener.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    panelRef.current?.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [target.kind, key]);
   const { data, isLoading, isError } = useQuery<History>({
     queryKey: ["spending-history", target.kind, key, accountId, cardId, variableOnly],
     queryFn: () =>
@@ -61,7 +69,7 @@ export default function HistoryPanel({ target, accountId, cardId, variableOnly, 
   const pct = current ? vsAveragePct(current.total, avg) : null;
 
   return (
-    <div className="card" data-testid="history-panel">
+    <div ref={panelRef} className="card scroll-mt-4" data-testid="history-panel">
       <div className="flex items-start justify-between gap-3 mb-2">
         <div className="min-w-0">
           <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8] truncate">{data?.name ?? target.name}</h3>

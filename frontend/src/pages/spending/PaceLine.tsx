@@ -5,7 +5,7 @@ import { spendingApi } from "../../api";
 import { fmt } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
-import { cumulative, pacePoints, paceLabel, projection } from "../../lib/spendingPace";
+import { pacePoints, paceLabel, projection, monthTotalFor } from "../../lib/spendingPace";
 
 interface Props {
   accountId?: number;
@@ -52,13 +52,26 @@ export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
     queryFn: () => spendingApi.daily(iso(prevY, prevM, 1), iso(prevY, prevM, prevDays), accountId, cardId, variableOnly),
   });
 
+  // Displayed totals are the backend's own figures (same call as the Monthly
+  // bar and the Daily tab); the daily rows above only draw the lines.
+  const curKey = `${y}-${String(m + 1).padStart(2, "0")}`;
+  const prevKey = `${prevY}-${String(prevM + 1).padStart(2, "0")}`;
+  const { data: curMonthly } = useQuery<any[]>({
+    queryKey: ["spending-monthly", iso(y, m, 1), iso(y, m, todayDay), accountId, cardId, variableOnly],
+    queryFn: () => spendingApi.monthly(iso(y, m, 1), iso(y, m, todayDay), accountId, cardId, variableOnly),
+  });
+  const { data: prevMonthly } = useQuery<any[]>({
+    queryKey: ["spending-monthly", iso(prevY, prevM, 1), iso(prevY, prevM, prevDays), accountId, cardId, variableOnly],
+    queryFn: () => spendingApi.monthly(iso(prevY, prevM, 1), iso(prevY, prevM, prevDays), accountId, cardId, variableOnly),
+  });
+
   const calc = useMemo(() => {
-    if (!curRaw || !prevRaw) return null;
+    if (!curRaw || !prevRaw || !curMonthly || !prevMonthly) return null;
     const toRows = (rows: any[]) => rows.map((r) => ({ date: r.date, total: parseFloat(r.total) }));
     const cur = toRows(curRaw);
     const prev = toRows(prevRaw);
-    const spent = cumulative(cur.slice(0, todayDay)).at(-1) ?? 0;
-    const prevTotal = cumulative(prev).at(-1) ?? 0;
+    const spent = monthTotalFor(curMonthly, curKey);
+    const prevTotal = monthTotalFor(prevMonthly, prevKey);
     const prevName = MONTHS[prevM];
     return {
       points: pacePoints(cur, prev, todayDay),
@@ -67,7 +80,7 @@ export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
       prevName,
       proj: projection(spent, todayDay, daysInMonth, prevTotal, prevName),
     };
-  }, [curRaw, prevRaw, todayDay, daysInMonth, prevM]);
+  }, [curRaw, prevRaw, curMonthly, prevMonthly, curKey, prevKey, todayDay, daysInMonth, prevM]);
 
   if (!calc) return null;
   const { points, spent, prevName, proj } = calc;
@@ -97,7 +110,7 @@ export default function PaceLine({ accountId, cardId, variableOnly }: Props) {
         <LineChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke={grid} />
           <XAxis dataKey="day" tick={{ fontSize: 10, fill: tick }} axisLine={{ stroke: grid }} tickLine={false} interval={4} />
-          <YAxis tickFormatter={axisDollars} tick={{ fontSize: 11, fill: tick }} axisLine={false} tickLine={false} width={48} />
+          <YAxis tickFormatter={axisDollars} tick={hidden ? false : { fontSize: 11, fill: tick }} axisLine={false} tickLine={false} width={hidden ? 8 : 48} />
           <Tooltip
             formatter={(v: any, name: any) => [money(Number(v)), name]}
             labelFormatter={(d) => `Day ${d}`}

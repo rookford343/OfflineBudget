@@ -6,6 +6,7 @@ import { fmt } from "../../lib/utils";
 import { maskMoneyText } from "../../lib/maskMoney";
 import { useBalancesHidden } from "../../store/balanceVisibility";
 import { calendarGrid, shade } from "../../lib/calendarGrid";
+import { dailyAverage, daysElapsedInMonth, monthEndForQuery, monthTotalFor } from "../../lib/spendingPace";
 
 interface Props {
   accountId?: number;
@@ -47,22 +48,27 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
     queryFn: () => spendingApi.daily(iso(ym.y, ym.m, 1), iso(ym.y, ym.m, daysInMonth), accountId, cardId, variableOnly),
   });
 
+  // The month total is the backend's own figure (same call as the Monthly bar
+  // and the pace line), so all three agree for the same filters.
+  const monthStart = iso(ym.y, ym.m, 1);
+  const { data: monthlyRows } = useQuery<any[]>({
+    queryKey: ["spending-monthly", monthStart, monthEndForQuery(ym.y, ym.m, now), accountId, cardId, variableOnly],
+    queryFn: () => spendingApi.monthly(monthStart, monthEndForQuery(ym.y, ym.m, now), accountId, cardId, variableOnly),
+  });
+
   const stats = useMemo(() => {
-    const byDay = new Map<number, number>();
-    let total = 0;
+    const byDay = new Map<number, { total: number; count: number }>();
     let max = 0;
     for (const r of raw ?? []) {
       const v = parseFloat(r.total);
       const day = parseInt(String(r.date).slice(8, 10), 10);
-      byDay.set(day, v);
-      total += v;
+      byDay.set(day, { total: v, count: Number(r.count ?? 0) });
       if (v > max) max = v;
     }
-    // Average over days elapsed so far in the current month, else the full month.
-    const elapsed = atCurrent ? now.getDate() : daysInMonth;
-    return { byDay, total, max, avg: total / Math.max(1, elapsed) };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw, atCurrent, daysInMonth]);
+    const total = monthTotalFor(monthlyRows, `${ym.y}-${String(ym.m).padStart(2, "0")}`);
+    const avg = dailyAverage(total, daysElapsedInMonth(ym.y, ym.m, new Date()));
+    return { byDay, total, max, avg };
+  }, [raw, monthlyRows, ym]);
 
   const dayIso = openDay ? iso(ym.y, ym.m, openDay) : null;
   const { data: lines = [], isLoading: linesLoading } = useQuery<any[]>({
@@ -105,7 +111,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
             ))}
             {cells.map((day, i) => {
               if (day === null) return <div key={i} />;
-              const total = stats.byDay.get(day) ?? 0;
+              const total = stats.byDay.get(day)?.total ?? 0;
               const s = shade(total, stats.max);
               const isFuture = atCurrent && day > now.getDate();
               const label = `${MONTHS[ym.m - 1]} ${day}: ${money(total)}`;
@@ -139,6 +145,9 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
         <div className="card" data-testid="daily-lines">
           <h4 className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-2">
             {MONTHS[ym.m - 1]} {openDay}
+            {" · "}
+            <span className="tabular-nums">{money(stats.byDay.get(openDay)?.total ?? 0)}</span>
+            {(stats.byDay.get(openDay)?.count ?? 0) > 0 && ` · ${stats.byDay.get(openDay)!.count} ${stats.byDay.get(openDay)!.count === 1 ? "charge" : "charges"}`}
           </h4>
           {linesLoading && <p className="text-sm text-gray-400">Loading…</p>}
           {!linesLoading && lines.length === 0 && <p className="text-sm text-gray-400">No spending on this day.</p>}

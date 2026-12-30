@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { spendingApi, accountsApi, cardsApi, analyticsApi, merchantsApi, budgetApi } from "../api";
 import ScrollX from "../components/phone/ScrollX";
 import { sankey as d3Sankey, sankeyLinkHorizontal, sankeyLeft } from "d3-sankey";
@@ -81,6 +81,11 @@ export default function Spending() {
     mutationFn: (v: { pattern: string; display_name: string }) => merchantsApi.createAlias(v),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["spending-merchants"] });
+      qc.invalidateQueries({ queryKey: ["spending-history"] });
+      qc.invalidateQueries({ queryKey: ["spending-insights"] });
+      qc.invalidateQueries({ queryKey: ["spending-merchants-overview"] });
+      // The renamed merchant's history is now stale under its old name.
+      setHistoryTarget((t) => (t && t.kind === "merchant" && t.name === renameTarget ? null : t));
       setRenameTarget(null);
     },
   });
@@ -110,10 +115,11 @@ export default function Spending() {
   const selectedCardId    = sourceKey.startsWith("card-")    ? parseInt(sourceKey.replace("card-", ""))    : undefined;
 
   // Follows the toggle: feeds the category chart and category list.
-  const { data: overview } = useQuery({
+  const { data: overview, isLoading: overviewLoading } = useQuery({
     queryKey: ["spending-overview", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.byCategory(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
+    placeholderData: keepPreviousData,
   });
   // Unfiltered: the Discretionary hero and stat cards frame fixed vs
   // discretionary themselves, so the toggle never changes them. With the
@@ -143,6 +149,7 @@ export default function Spending() {
     queryKey: ["spending-monthly", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.monthly(start, end, selectedAccountId, selectedCardId, hideConstant),
     enabled: !!start && !!end,
+    placeholderData: keepPreviousData,
   });
 
   const { data: rollingMonthly = [] } = useQuery({
@@ -245,6 +252,7 @@ export default function Spending() {
     queryKey: ["spending-merchants-overview", start, end, selectedAccountId, selectedCardId, hideConstant],
     queryFn: () => spendingApi.byMerchant(start, end, selectedAccountId ?? undefined, selectedCardId ?? undefined, 8, hideConstant),
     enabled: activeTab === "overview" && !!start && !!end,
+    placeholderData: keepPreviousData,
   });
   const overviewMerchants = overviewMerchantsRaw.slice(0, 8);
 
@@ -822,7 +830,7 @@ export default function Spending() {
                           onClick={() => setHistoryTarget({ kind: "category", id: cat.id, name: cat.name })}
                           aria-label={`Show ${cat.name} history`}
                           title={`Show ${cat.name} history`}
-                          className="p-1 text-gray-400 hover:text-indigo-500 dark:hover:text-indigo-300"
+                          className="p-1 max-lg:p-3 text-gray-400 hover:text-indigo-500 dark:hover:text-indigo-300"
                         >
                           <History size={13} />
                         </button>
@@ -1028,8 +1036,8 @@ export default function Spending() {
         </>
       )}
 
-      {activeTab === "overview" && isLoading && <div className="text-center py-8 text-gray-400 dark:text-[#949daf] text-sm">Loading spending data…</div>}
-      {activeTab === "overview" && !isLoading && !overview && <div className="card text-center py-8 text-gray-400 dark:text-[#949daf]">Select a date range to view spending.</div>}
+      {activeTab === "overview" && (isLoading || overviewLoading) && <div className="text-center py-8 text-gray-400 dark:text-[#949daf] text-sm">Loading spending data…</div>}
+      {activeTab === "overview" && !isLoading && !overviewLoading && !overview && <div className="card text-center py-8 text-gray-400 dark:text-[#949daf]">Select a date range to view spending.</div>}
 
       {activeTab === "merchants" && (
         <div className="space-y-4">

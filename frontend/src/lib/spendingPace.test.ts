@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cumulative, pacePoints, paceLabel, vsAveragePct, projection } from "./spendingPace";
+import { cumulative, pacePoints, paceLabel, vsAveragePct, projection, daysElapsedInMonth, dailyAverage, monthEndForQuery, monthTotalFor } from "./spendingPace";
 
 function month(year: number, m: number, days: number, each = 1) {
   return Array.from({ length: days }, (_, i) => ({
@@ -80,5 +80,30 @@ describe("vsAveragePct", () => {
   test("null without a usable average", () => {
     expect(vsAveragePct(5, null)).toBeNull();
     expect(vsAveragePct(5, 0)).toBeNull();
+  });
+});
+
+describe("month helpers for backend-sourced totals", () => {
+  const today = new Date(2026, 11, 30); // Dec 30 2026
+  test("days elapsed: today's day in the current month, full length in past months", () => {
+    expect(daysElapsedInMonth(2026, 12, today)).toBe(30);
+    expect(daysElapsedInMonth(2026, 11, today)).toBe(30);
+    expect(daysElapsedInMonth(2026, 2, today)).toBe(28);
+    expect(daysElapsedInMonth(2026, 12, new Date(2026, 11, 5))).toBe(5);
+  });
+  test("query end is min(today, last day of month)", () => {
+    expect(monthEndForQuery(2026, 12, new Date(2026, 11, 5))).toBe("2026-12-05");
+    expect(monthEndForQuery(2026, 11, new Date(2026, 11, 5))).toBe("2026-11-30");
+    expect(monthEndForQuery(2026, 2, today)).toBe("2026-02-28");
+  });
+  test("daily average divides by elapsed days, never by zero", () => {
+    expect(dailyAverage(300, 30)).toBe(10);
+    expect(dailyAverage(300, 0)).toBe(300);
+  });
+  test("month total picks the backend row, 0 when the month has none", () => {
+    const rows = [{ month: "2026-11", total: "812.40" }, { month: "2026-12", total: "100.00" }];
+    expect(monthTotalFor(rows, "2026-12")).toBe(100);
+    expect(monthTotalFor(rows, "2026-10")).toBe(0);
+    expect(monthTotalFor(undefined, "2026-10")).toBe(0);
   });
 });

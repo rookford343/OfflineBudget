@@ -43,9 +43,7 @@ const ALLOWED: Record<string, string> = {
   "lib/bonusSplit.ts:remainingCents -= amtCents;":
     "live preview of an unsaved bonus-allocation form (same function as above); draft preview, never reuse post-save",
   "lib/spendingPace.ts:return days.map((d) => (sum += d.total));":
-    "chart sampling: running sum of the backend's per-day totals to draw the pace line; the page shows no figure from it except via the projection pill",
-  "pages/spending/DailyTab.tsx:total += v;":
-    "context-only Daily tab: month total shown beside the calendar is the sum of the backend's own per-day totals (the endpoint returns no month total); feeds no forecast or budget figure",
+    "chart sampling: running sum of the backend's per-day totals to draw the pace line; used only for plotting: the displayed spent-so-far and previous-month totals come from /spending/monthly",
   "pages/Spending.tsx:const total = pieData.reduce":
     "decision (c): denominator of a pie slice's share label over values the backend already sent",
   "pages/Spending.tsx:else cmp = Number(a.total) - Number(b.total);":

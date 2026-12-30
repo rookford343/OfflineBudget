@@ -68,3 +68,28 @@ export function vsAveragePct(current: number, average: number | null): number | 
   if (average === null || average === 0) return null;
   return Math.round(((current - average) / average) * 100);
 }
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** Days elapsed in a month (`month` 1-12): today's day-of-month for the current month, else the month's length. */
+export function daysElapsedInMonth(year: number, month: number, today: Date): number {
+  const len = new Date(year, month, 0).getDate();
+  const isCurrent = today.getFullYear() === year && today.getMonth() + 1 === month;
+  return isCurrent ? Math.min(today.getDate(), len) : len;
+}
+
+/** ISO end date for a month's total query: min(today, last day of the month). */
+export function monthEndForQuery(year: number, month: number, today: Date): string {
+  return `${year}-${pad2(month)}-${pad2(daysElapsedInMonth(year, month, today))}`;
+}
+
+/** Average per elapsed day; never divides by less than one day. */
+export function dailyAverage(total: number, elapsedDays: number): number {
+  return total / Math.max(1, elapsedDays);
+}
+
+/** The backend's total for `ym` ("YYYY-MM") from a /spending/monthly response; 0 when the month has no spending. */
+export function monthTotalFor(rows: { month: string; total: string | number }[] | undefined, ym: string): number {
+  const row = rows?.find((r) => r.month === ym);
+  return row ? Number(row.total) : 0;
+}
