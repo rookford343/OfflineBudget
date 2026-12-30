@@ -44,8 +44,11 @@ def _spend(db, user, account, posted, amount, purchased=None, desc="Spend"):
     db.commit()
 
 
-def _daily(client, start, end):
-    r = client.get("/spending/daily", params={"start": start.isoformat(), "end": end.isoformat()})
+def _daily(client, start, end, by_purchase_date=False):
+    params = {"start": start.isoformat(), "end": end.isoformat()}
+    if by_purchase_date:
+        params["by_purchase_date"] = "true"
+    r = client.get("/spending/daily", params=params)
     assert r.status_code == 200, r.text
     return {e["date"]: Decimal(e["total"]) for e in r.json()}
 
@@ -157,10 +160,24 @@ def test_effective_day_rule():
 
 # ── Daily endpoints ──────────────────────────────────────────────────────────
 
+def test_daily_default_buckets_by_posting_date(client, db_session, test_user, test_account):
+    _spend(db_session, test_user, test_account, date(2026, 11, 2), 30, purchased=date(2026, 10, 31))  # posted Mon, bought Sat
+    out = _daily(client, date(2026, 10, 30), date(2026, 11, 4))
+    assert out["2026-11-02"] == 30
+    assert out["2026-10-31"] == 0
+
+
+def test_daily_by_purchase_date_flag(client, db_session, test_user, test_account):
+    _spend(db_session, test_user, test_account, date(2026, 11, 2), 30, purchased=date(2026, 10, 31))
+    out = _daily(client, date(2026, 10, 30), date(2026, 11, 4), by_purchase_date=True)
+    assert out["2026-10-31"] == 30
+    assert out["2026-11-02"] == 0
+
+
 def test_daily_uses_purchase_date(client, db_session, test_user, test_account):
     _spend(db_session, test_user, test_account, date(2026, 11, 2), 30, purchased=date(2026, 10, 31))  # Mon / Sat
     _spend(db_session, test_user, test_account, date(2026, 11, 3), 5)
-    out = _daily(client, date(2026, 10, 30), date(2026, 11, 4))
+    out = _daily(client, date(2026, 10, 30), date(2026, 11, 4), by_purchase_date=True)
     assert out["2026-10-31"] == 30
     assert out["2026-11-02"] == 0
     assert out["2026-11-03"] == 5
@@ -168,8 +185,8 @@ def test_daily_uses_purchase_date(client, db_session, test_user, test_account):
 
 def test_daily_month_boundary_purchase_31st_posted_2nd(client, db_session, test_user, test_account):
     _spend(db_session, test_user, test_account, date(2026, 11, 2), 30, purchased=date(2026, 10, 31))
-    october = _daily(client, date(2026, 10, 1), date(2026, 10, 31))
-    november = _daily(client, date(2026, 11, 1), date(2026, 11, 30))
+    october = _daily(client, date(2026, 10, 1), date(2026, 10, 31), by_purchase_date=True)
+    november = _daily(client, date(2026, 11, 1), date(2026, 11, 30), by_purchase_date=True)
     assert october["2026-10-31"] == 30
     assert sum(november.values()) == 0
 
@@ -177,17 +194,17 @@ def test_daily_month_boundary_purchase_31st_posted_2nd(client, db_session, test_
 def test_daily_range_end_includes_rows_posted_after_end(client, db_session, test_user, test_account):
     # Bought on the range's last day, posted 3 days later (outside [start, end]).
     _spend(db_session, test_user, test_account, date(2026, 11, 3), 12, purchased=date(2026, 10, 31))
-    assert _daily(client, date(2026, 10, 25), date(2026, 10, 31))["2026-10-31"] == 12
+    assert _daily(client, date(2026, 10, 25), date(2026, 10, 31), by_purchase_date=True)["2026-10-31"] == 12
 
 
 def test_daily_excludes_purchase_before_start_posted_inside(client, db_session, test_user, test_account):
     _spend(db_session, test_user, test_account, date(2026, 11, 2), 12, purchased=date(2026, 10, 31))
-    assert sum(_daily(client, date(2026, 11, 1), date(2026, 11, 7)).values()) == 0
+    assert sum(_daily(client, date(2026, 11, 1), date(2026, 11, 7), by_purchase_date=True).values()) == 0
 
 
 def test_purchase_after_posting_falls_back(client, db_session, test_user, test_account):
     _spend(db_session, test_user, test_account, date(2026, 11, 2), 30, purchased=date(2026, 11, 6))
-    out = _daily(client, date(2026, 11, 1), date(2026, 11, 8))
+    out = _daily(client, date(2026, 11, 1), date(2026, 11, 8), by_purchase_date=True)
     assert out["2026-11-02"] == 30
     assert out["2026-11-06"] == 0
 

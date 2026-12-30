@@ -57,15 +57,17 @@ def _month_bounds(year: int, month: int) -> tuple[date, date]:
 
 
 def daily_totals(
-    db: Session, user_id: int, start: date, end: date, **filters,
+    db: Session, user_id: int, start: date, end: date, *, by_purchase_date: bool = False, **filters,
 ) -> list[tuple[date, Decimal, int]]:
     """[(day, net total, charge count)] for every day in [start, end], zero
     filled. Refunds net against the day's total; `count` counts charges only.
-    Days are purchase days (`effective_day`), not posting dates."""
+    Days are posting dates unless `by_purchase_date`, which uses purchase days
+    (`effective_day`)."""
     totals: defaultdict[date, Decimal] = defaultdict(Decimal)
     counts: defaultdict[date, int] = defaultdict(int)
-    for r in spend_rows_by_effective_day(db, user_id, start, end, **filters):
-        day = effective_day(r.row)
+    rows = (spend_rows_by_effective_day if by_purchase_date else spend_rows)(db, user_id, start, end, **filters)
+    for r in rows:
+        day = effective_day(r.row) if by_purchase_date else r.row.date
         totals[day] += r.verdict.amount
         if r.verdict.amount > 0:
             counts[day] += 1
@@ -105,7 +107,7 @@ def daily_patterns(db: Session, user_id: int, today: date, **filters) -> DailyPa
     (no timezone shift). Fewer than PATTERN_MIN_SPEND_DAYS spend days -> not
     enough history, every list empty."""
     start = today - timedelta(days=PATTERN_WINDOW_DAYS)
-    days = daily_totals(db, user_id, start, today, **filters)
+    days = daily_totals(db, user_id, start, today, by_purchase_date=True, **filters)
     spend = [(d, t, c) for d, t, c in days if t > 0]
     if len(spend) < PATTERN_MIN_SPEND_DAYS:
         return DailyPatterns(False, start, today, None, 0, [], [], [], [], 0, [])

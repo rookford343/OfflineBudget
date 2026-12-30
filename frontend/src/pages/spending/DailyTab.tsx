@@ -57,8 +57,8 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
   };
 
   const { data: raw, isLoading, isError } = useQuery<any[]>({
-    queryKey: ["spending-daily", iso(ym.y, ym.m, 1), accountId, cardId, variableOnly],
-    queryFn: () => spendingApi.daily(iso(ym.y, ym.m, 1), iso(ym.y, ym.m, daysInMonth), accountId, cardId, variableOnly),
+    queryKey: ["spending-daily", iso(ym.y, ym.m, 1), accountId, cardId, variableOnly, "purchase"],
+    queryFn: () => spendingApi.daily(iso(ym.y, ym.m, 1), iso(ym.y, ym.m, daysInMonth), accountId, cardId, variableOnly, true),
   });
 
   // The month total is the backend's own figure (same call as the Monthly bar
@@ -85,7 +85,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
 
   const dayIso = openDay ? iso(ym.y, ym.m, openDay) : null;
   const { data: lines = [], isLoading: linesLoading } = useQuery<any[]>({
-    queryKey: ["spending-daily-lines", dayIso, accountId, cardId, variableOnly],
+    queryKey: ["spending-daily-lines", dayIso, accountId, cardId, variableOnly, "purchase"],
     queryFn: () => spendingApi.lineItems(dayIso!, dayIso!, accountId, cardId, 50, variableOnly, true),
     enabled: !!dayIso,
   });
@@ -169,6 +169,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
               <>
                 <div className="font-semibold tabular-nums text-gray-900 dark:text-[#c4ccd8]">{totalLoading ? "—" : money(stats.total)}</div>
                 <div className="text-xs text-gray-600 dark:text-[#b4bcc8] tabular-nums">{totalLoading ? "—" : money(stats.avg)} / day{variableOnly ? " · variable only" : ""}</div>
+                <div className="text-xs text-gray-600 dark:text-[#b4bcc8]" data-testid="total-basis-caption">Total uses posting dates</div>
               </>
             )}
           </div>

@@ -21,6 +21,7 @@ Run from project root (dry-run is the default and writes nothing):
     uv run --locked python scripts/backfill_purchase_dates.py --apply
 
 Respects DATABASE_URL. Back up the database before --apply.
+Run after scripts/deploy.sh (needs the purchase_date column).
 """
 import argparse
 import os

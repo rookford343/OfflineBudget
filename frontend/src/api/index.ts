@@ -268,8 +268,8 @@ export const spendingApi = {
     api.get("/spending/by-merchant", { params: { start, end, account_id: accountId, card_id: cardId, limit, variable_only: variableOnly } }).then((r) => r.data),
   lineItems: (start: string, end: string, accountId?: number, cardId?: number, limit = 25, variableOnly?: boolean, byPurchaseDate?: boolean) =>
     api.get("/spending/transactions", { params: { start, end, account_id: accountId, card_id: cardId, limit, variable_only: variableOnly, by_purchase_date: byPurchaseDate } }).then((r) => r.data),
-  daily: (start: string, end: string, accountId?: number, cardId?: number, variableOnly?: boolean) =>
-    api.get("/spending/daily", { params: { start, end, account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
+  daily: (start: string, end: string, accountId?: number, cardId?: number, variableOnly?: boolean, byPurchaseDate?: boolean) =>
+    api.get("/spending/daily", { params: { start, end, account_id: accountId, card_id: cardId, variable_only: variableOnly, by_purchase_date: byPurchaseDate } }).then((r) => r.data),
   dailyPatterns: (accountId?: number, cardId?: number, variableOnly?: boolean) =>
     api.get("/spending/daily-patterns", { params: { account_id: accountId, card_id: cardId, variable_only: variableOnly } }).then((r) => r.data),
   insights: (year: number, month: number, accountId?: number, cardId?: number, variableOnly?: boolean) =>

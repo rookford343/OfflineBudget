@@ -30,8 +30,8 @@ export default function YearCalendar({ year, accent, accountId, cardId, variable
   const endIso = todayIso < iso(year, 12, 31) ? todayIso : iso(year, 12, 31);
 
   const { data: raw, isLoading, isError } = useQuery<any[]>({
-    queryKey: ["spending-daily-year", year, accountId, cardId, variableOnly],
-    queryFn: () => spendingApi.daily(iso(year, 1, 1), endIso, accountId, cardId, variableOnly),
+    queryKey: ["spending-daily-year", year, accountId, cardId, variableOnly, "purchase"],
+    queryFn: () => spendingApi.daily(iso(year, 1, 1), endIso, accountId, cardId, variableOnly, true),
   });
 
   // Backend totals by date; the shared shade scale is the year's single busiest day (a max, not a sum).

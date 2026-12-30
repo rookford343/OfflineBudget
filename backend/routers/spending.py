@@ -165,10 +165,12 @@ def spending_daily(
     account_id: Optional[int] = None,
     card_id: Optional[int] = None,
     variable_only: bool = False,
+    by_purchase_date: bool = False,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
-    """Net spend per day over [start, end], every day present (zero filled)."""
+    """Net spend per day over [start, end], every day present (zero filled).
+    Days are posting dates unless `by_purchase_date` (Daily tab only)."""
     if end < start:
         raise HTTPException(status_code=400, detail="end must not be before start")
     if (end - start).days > 365:
@@ -176,7 +178,8 @@ def spending_daily(
     return [
         schemas.DailySpendEntry(date=d, total=total, count=count)
         for d, total, count in daily_totals(
-            db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only)
+            db, user.id, start, end, by_purchase_date=by_purchase_date,
+            account_id=account_id, card_id=card_id, variable_only=variable_only)
     ]
 
 
