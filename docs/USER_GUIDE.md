@@ -61,3 +61,9 @@ Items shipped to an address other than your usual one are typed **Gifts** (if yo
 On the Amazon tab you can filter by month, person and item type, and change an item's type. A change is always remembered for that product (its ASIN): its other purchases, and future imports of it, get the same type. Each Amazon charge on your card is matched to the shipment that explains it; unmatched shipments are shown as such.
 
 To change which person an import belongs to, re-run the matching, or delete an import, go to Settings → Household → **Amazon data**. Deleting asks for an inline confirmation and removes that import's items.
+
+## Recurring category groups
+
+On the Recurring tab, **Choose groups** lists your top-level expense categories. Check one and its items fold into a single header at the top of Checking Expenses and Credit Card Charges, showing the category name, item count and monthly total. Click the header to expand it and edit the items inside. Items from a category's sub-categories roll up into it. A category used on both checking and card items gets a header in each list, each with its own total.
+
+Everything not in a group stays below an "Everything else" divider in due-day order. Uncheck a category to put its items back. This only changes how the lists look; no forecast, budget or email numbers change.

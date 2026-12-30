@@ -3,12 +3,14 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { recurringApi, accountsApi, categoriesApi, cardsApi, billOverridesApi, householdMembersApi } from "../api";
 import { fmt, fmtDate } from "../lib/utils";
-import { Plus, Pencil, Trash2, TrendingDown, X, Sparkles, HelpCircle, CreditCard, Receipt, CalendarClock } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, TrendingDown, X, Sparkles, HelpCircle, CreditCard, Receipt, CalendarClock } from "lucide-react";
 import HelpPanel from "../components/HelpPanel";
 import BillsToConfirm from "../components/BillsToConfirm";
 import AmountDrift from "../components/AmountDrift";
 import TriageInbox from "../components/TriageInbox";
 import RecurringSummaryStrip from "../components/RecurringSummaryStrip";
+import RecurringGroupPicker from "../components/RecurringGroupPicker";
+import { splitGrouped } from "../lib/recurringGroups";
 import RecurringCategoryRollup from "../components/RecurringCategoryRollup";
 import RecurringOwnerRollup from "../components/RecurringOwnerRollup";
 import RecurringAccountRollup from "../components/RecurringAccountRollup";
@@ -148,6 +150,9 @@ export default function Recurring() {
     onSuccess: invalidateBills,
   });
   const [showHelp, setShowHelp] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  const toggleGroup = (key: string) =>
+    setOpenGroups((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
   const { data: items = [] } = useQuery<any[]>({ queryKey: ["recurring"], queryFn: () => recurringApi.list(false) });
   const { data: breakdown } = useQuery<any>({ queryKey: ["recurring-breakdown"], queryFn: recurringApi.breakdown });
   const { data: accounts = [] } = useQuery({ queryKey: ["accounts"], queryFn: accountsApi.list });
@@ -380,10 +385,15 @@ export default function Recurring() {
   /** Monthly/weekly/biweekly items first (existing day-of-month sort), then a
    *  thin "Quarterly & yearly" divider, then those items (same sort). Used by
    *  both the Checking Expenses and Credit Card Charges lists. */
-  function MonthlyFirstList({ items, emptyLabel }: { items: any[]; emptyLabel: string }) {
-    if (items.length === 0) {
+  function MonthlyFirstList({ items: allItems, emptyLabel, list }: { items: any[]; emptyLabel: string; list: "checking" | "card" }) {
+    if (allItems.length === 0) {
       return <p className="text-sm text-gray-400 py-4 text-center">{emptyLabel}</p>;
     }
+    const { groups, rest: items } = splitGrouped(
+      [...allItems].sort((a: any, b: any) => a.day_of_month - b.day_of_month),
+      breakdown?.list_groups ?? [],
+      list,
+    );
     const monthlyFirst = items
       .filter((i: any) => i.frequency === "monthly" || i.frequency === "weekly" || i.frequency === "biweekly")
       .sort((a: any, b: any) => a.day_of_month - b.day_of_month);
@@ -392,6 +402,36 @@ export default function Recurring() {
       .sort((a: any, b: any) => a.day_of_month - b.day_of_month);
     return (
       <>
+        {groups.map((g) => {
+          const key = `${list}:${g.category_id}`;
+          const isOpen = openGroups.has(key);
+          return (
+            <div key={key} className="border-b border-gray-100 dark:border-gray-800">
+              <button
+                type="button"
+                onClick={() => toggleGroup(key)}
+                aria-expanded={isOpen}
+                aria-label={`${isOpen ? "Collapse" : "Expand"} ${g.name}`}
+                className="flex w-full items-center justify-between gap-2 py-2 text-sm font-medium"
+              >
+                <span className="flex min-w-0 items-center gap-1 text-gray-900 dark:text-white">
+                  {isOpen ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
+                  <span className="truncate">{g.name}</span>
+                  <span className="shrink-0 text-xs font-normal text-gray-400">{g.items.length} {g.items.length === 1 ? "item" : "items"}</span>
+                </span>
+                <span className="shrink-0 tabular-nums text-gray-700 dark:text-gray-300">{fmt(g.monthly)}/mo</span>
+              </button>
+              {isOpen && g.items.map((i: any) => <ItemRow key={i.id} item={i} />)}
+            </div>
+          );
+        })}
+        {groups.length > 0 && items.length > 0 && (
+          <div className="my-2 flex items-center gap-2">
+            <span className="h-px flex-1 bg-gray-100 dark:bg-gray-800" />
+            <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-gray-400">Everything else</span>
+            <span className="h-px flex-1 bg-gray-100 dark:bg-gray-800" />
+          </div>
+        )}
         {monthlyFirst.map((i: any) => <ItemRow key={i.id} item={i} />)}
         {periodic.length > 0 && (
           <div className="my-2 flex items-center gap-2">
@@ -568,15 +608,17 @@ export default function Recurring() {
         </div>
       )}
 
+      <RecurringGroupPicker />
+
       <div className="grid md:grid-cols-2 gap-6">
         <div className="card">
           <h3 className="font-semibold text-gray-900 dark:text-white mb-3 flex items-center gap-2"><TrendingDown size={16} className="text-red-500" /> Checking Expenses ({checkingExpenses.length})</h3>
-          <MonthlyFirstList items={checkingExpenses} emptyLabel="No checking expenses yet" />
+          <MonthlyFirstList items={checkingExpenses} emptyLabel="No checking expenses yet" list="checking" />
         </div>
         {(ccCharges.length > 0 || ccPayments.length > 0) && (
           <div className="card">
             <h3 className="font-semibold text-gray-900 dark:text-white mb-3 flex items-center gap-2"><CreditCard size={16} className="text-purple-500" /> Credit Card Charges ({ccCharges.length})</h3>
-            <MonthlyFirstList items={ccCharges} emptyLabel="No recurring CC charges yet" />
+            <MonthlyFirstList items={ccCharges} emptyLabel="No recurring CC charges yet" list="card" />
           </div>
         )}
       </div>
