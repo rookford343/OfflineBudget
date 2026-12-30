@@ -17,3 +17,21 @@ export function shade(total: number, max: number): number {
   if (!(max > 0)) return 0;
   return Math.min(1, Math.max(0, total / max));
 }
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** The 12 months of a year with their lengths (leap years handled by Date). */
+export function yearMonths(year: number): { month: number; name: string; days: number }[] {
+  return MONTH_NAMES.map((name, i) => ({ month: i + 1, name, days: new Date(year, i + 1, 0).getDate() }));
+}
+
+/**
+ * "Saturdays are your biggest days — 31% of big-spend days" from the backend's
+ * weekday stats (share is a 0..1 backend figure). Null when no weekday has a
+ * big-spend day. Ties go to the earliest weekday.
+ */
+export function patternHeadline(weekdays: { name: string; big_days: number; share: number }[]): string | null {
+  let best: { name: string; big_days: number; share: number } | null = null;
+  for (const w of weekdays) if (w.big_days > 0 && (!best || w.big_days > best.big_days)) best = w;
+  return best ? `${best.name}s are your biggest days — ${Math.round(best.share * 100)}% of big-spend days` : null;
+}

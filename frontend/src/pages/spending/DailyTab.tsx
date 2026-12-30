@@ -8,6 +8,8 @@ import { useBalancesHidden } from "../../store/balanceVisibility";
 import { useIsDarkMode } from "../../store/theme";
 import { spendingChartTheme } from "../../lib/spendingChartTheme";
 import { calendarGrid, shade } from "../../lib/calendarGrid";
+import YearCalendar from "./YearCalendar";
+import DailyPatterns from "./DailyPatterns";
 import { dailyAverage, daysElapsedInMonth, monthEndForQuery, monthTotalFor } from "../../lib/spendingPace";
 
 interface Props {
@@ -35,6 +37,8 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
   const curM = now.getMonth() + 1;
   const [ym, setYm] = useState({ y: curY, m: curM });
   const [openDay, setOpenDay] = useState<number | null>(null);
+  const [view, setView] = useState<"month" | "year">("month");
+  const [year, setYear] = useState(curY);
   const atCurrent = ym.y === curY && ym.m === curM;
   const daysInMonth = new Date(ym.y, ym.m, 0).getDate();
 
@@ -43,6 +47,13 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
     const d = new Date(ym.y, ym.m - 1 + delta, 1);
     setYm({ y: d.getFullYear(), m: d.getMonth() + 1 });
     setOpenDay(null);
+  };
+
+  // Jump to a month with one day open (year-view click, top-day click).
+  const goTo = (y: number, m: number, d: number) => {
+    setYm({ y, m });
+    setOpenDay(d);
+    setView("month");
   };
 
   const { data: raw, isLoading, isError } = useQuery<any[]>({
@@ -81,10 +92,60 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
 
   const cells = calendarGrid(ym.y, ym.m);
 
+  const switcher = (
+    <div role="group" aria-label="Calendar view" className="inline-flex rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden text-sm">
+      {(["month", "year"] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={view === v}
+          onClick={() => setView(v)}
+          className={`px-3 py-1.5 max-lg:min-h-[44px] capitalize ${view === v ? "bg-indigo-600 text-white" : "text-gray-700 dark:text-[#c4ccd8] hover:bg-gray-50 dark:hover:bg-[#2a2f3d]"}`}
+        >
+          {v}
+        </button>
+      ))}
+    </div>
+  );
+
+  const patterns = (
+    <DailyPatterns
+      accountId={accountId}
+      cardId={cardId}
+      variableOnly={variableOnly}
+      onPickDate={(d) => goTo(parseInt(d.slice(0, 4), 10), parseInt(d.slice(5, 7), 10), parseInt(d.slice(8, 10), 10))}
+    />
+  );
+
+  if (view === "year") {
+    return (
+      <div className="space-y-4" data-testid="daily-tab">
+        <div className="card">
+          <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+            <div className="flex items-center gap-1">
+              <button onClick={() => setYear(year - 1)} aria-label="Previous year" className="btn-ghost p-2 max-lg:min-h-[44px]">
+                <ChevronLeft size={18} />
+              </button>
+              <h3 className="font-semibold text-gray-900 dark:text-[#c4ccd8] min-w-[4rem] text-center">{year}</h3>
+              <button onClick={() => setYear(year + 1)} disabled={year >= curY} aria-label="Next year"
+                className="btn-ghost p-2 max-lg:min-h-[44px] disabled:opacity-30">
+                <ChevronRight size={18} />
+              </button>
+            </div>
+            {switcher}
+          </div>
+          <YearCalendar year={year} accent={accent} accountId={accountId} cardId={cardId} variableOnly={variableOnly}
+            onPick={(m, d) => goTo(year, m, d)} />
+        </div>
+        {patterns}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4" data-testid="daily-tab">
       <div className="card">
-        <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
           <div className="flex items-center gap-1">
             <button onClick={() => step(-1)} aria-label="Previous month" className="btn-ghost p-2 max-lg:min-h-[44px]">
               <ChevronLeft size={18} />
@@ -97,6 +158,8 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
               <ChevronRight size={18} />
             </button>
           </div>
+          <div className="flex items-center gap-3 flex-wrap justify-end">
+          {switcher}
           <div className="text-right text-sm">
             {/* Never $0 for "not loaded": the backend total may still be in flight or failed. */}
             {totalError ? (
@@ -107,6 +170,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
                 <div className="text-xs text-gray-600 dark:text-[#b4bcc8] tabular-nums">{totalLoading ? "—" : money(stats.avg)} / day{variableOnly ? " · variable only" : ""}</div>
               </>
             )}
+          </div>
           </div>
         </div>
 
@@ -176,6 +240,7 @@ export default function DailyTab({ accountId, cardId, variableOnly }: Props) {
           </div>
         </div>
       )}
+      {patterns}
     </div>
   );
 }
