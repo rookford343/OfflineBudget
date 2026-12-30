@@ -2214,6 +2214,32 @@ class DailySpendEntry(BaseModel):
     count: int  # charges only; refunds net into `total`
 
 
+class WeekdayStat(BaseModel):
+    weekday: int  # 0=Sunday .. 6=Saturday
+    name: str
+    big_days: int
+    share: float
+    avg_spend: Decimal
+
+
+class MonthPartStat(BaseModel):
+    label: str
+    big_days: int
+    share: float
+
+
+class DailyPatterns(BaseModel):
+    enough_history: bool
+    window_start: date_type
+    window_end: date_type
+    threshold: Optional[Decimal] = None
+    big_day_count: int = 0
+    weekdays: list[WeekdayStat] = []
+    month_parts: list[MonthPartStat] = []
+    top_dates_of_month: list[int] = []
+    top_days: list[DailySpendEntry] = []
+
+
 class CategoryMove(BaseModel):
     category_id: int
     category_name: str

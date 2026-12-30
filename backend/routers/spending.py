@@ -11,7 +11,7 @@ from backend.dependencies import get_db, get_current_user
 from backend.services.spending_helpers import merchant_totals
 from backend.services.real_spend import ClassifiedRow, classified_rows
 from backend.services.spending_variable import spend_rows
-from backend.services.spending_insights import category_history, daily_totals, merchant_history, month_insights
+from backend.services.spending_insights import category_history, daily_patterns, daily_totals, merchant_history, month_insights
 from backend.services.summary_generator import generate_monthly_digest, generate_weekly_digest
 from backend.services.budget_snapshot import compute_budget_snapshot
 from backend.services.recent_activity import get_recent_activity
@@ -171,6 +171,26 @@ def spending_daily(
         for d, total, count in daily_totals(
             db, user.id, start, end, account_id=account_id, card_id=card_id, variable_only=variable_only)
     ]
+
+
+@router.get("/daily-patterns", response_model=schemas.DailyPatterns)
+def spending_daily_patterns(
+    account_id: Optional[int] = None,
+    card_id: Optional[int] = None,
+    variable_only: bool = False,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    """When the big-spend days fall over the last 12 months (context only)."""
+    p = daily_patterns(
+        db, user.id, _today(), account_id=account_id, card_id=card_id, variable_only=variable_only)
+    return schemas.DailyPatterns(
+        enough_history=p.enough_history, window_start=p.window_start, window_end=p.window_end,
+        threshold=p.threshold, big_day_count=p.big_day_count,
+        weekdays=p.weekdays or [], month_parts=p.month_parts or [],
+        top_dates_of_month=p.top_dates_of_month or [],
+        top_days=[schemas.DailySpendEntry(date=d, total=t, count=c) for d, t, c in p.top_days or []],
+    )
 
 
 @router.get("/insights", response_model=schemas.SpendingInsights)

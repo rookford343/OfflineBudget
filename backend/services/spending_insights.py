@@ -74,6 +74,78 @@ def daily_totals(
     ]
 
 
+PATTERN_WINDOW_DAYS = 365
+PATTERN_MIN_SPEND_DAYS = 20
+BIG_DAY_PERCENTILE = 90
+WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+MONTH_PARTS = [("1–7", 1, 7), ("8–14", 8, 14), ("15–21", 15, 21), ("22–end", 22, 31)]
+
+
+@dataclass
+class DailyPatterns:
+    enough_history: bool
+    window_start: date
+    window_end: date
+    threshold: Decimal | None = None
+    big_day_count: int = 0
+    weekdays: list[dict] | None = None
+    month_parts: list[dict] | None = None
+    top_dates_of_month: list[int] | None = None
+    top_days: list[tuple[date, Decimal, int]] | None = None
+
+
+def daily_patterns(db: Session, user_id: int, today: date, **filters) -> DailyPatterns:
+    """When Dan's big-spend days fall. A big day totals at least the 90th
+    percentile (nearest rank) of the window's positive daily totals, so ties at
+    the threshold all count and refund-only days never do. Calendar dates only
+    (no timezone shift). Fewer than PATTERN_MIN_SPEND_DAYS spend days -> not
+    enough history, every list empty."""
+    start = today - timedelta(days=PATTERN_WINDOW_DAYS)
+    days = daily_totals(db, user_id, start, today, **filters)
+    spend = [(d, t, c) for d, t, c in days if t > 0]
+    if len(spend) < PATTERN_MIN_SPEND_DAYS:
+        return DailyPatterns(False, start, today, None, 0, [], [], [], [])
+
+    ordered = sorted(t for _, t, _ in spend)
+    rank = -(-len(ordered) * BIG_DAY_PERCENTILE // 100)  # ceil, integer math
+    threshold = ordered[rank - 1]
+    big = [(d, t, c) for d, t, c in spend if t >= threshold]
+    n_big = len(big)
+
+    def sun_first(d: date) -> int:
+        return (d.weekday() + 1) % 7
+
+    totals_by_wd = [ZERO] * 7
+    days_by_wd = [0] * 7
+    for d, t, _ in days:
+        totals_by_wd[sun_first(d)] += t
+        days_by_wd[sun_first(d)] += 1
+    big_by_wd = [0] * 7
+    for d, _, _ in big:
+        big_by_wd[sun_first(d)] += 1
+    weekdays = [
+        {"weekday": i, "name": WEEKDAY_NAMES[i], "big_days": big_by_wd[i],
+         "share": big_by_wd[i] / n_big,
+         "avg_spend": (totals_by_wd[i] / days_by_wd[i]).quantize(Decimal("0.01")) if days_by_wd[i] else ZERO}
+        for i in range(7)
+    ]
+
+    month_parts = []
+    for label, lo, hi in MONTH_PARTS:
+        count = sum(1 for d, _, _ in big if lo <= d.day <= hi)
+        month_parts.append({"label": label, "big_days": count, "share": count / n_big})
+
+    by_dom: dict[int, list] = {}
+    for d, t, _ in big:
+        agg = by_dom.setdefault(d.day, [0, ZERO])
+        agg[0] += 1
+        agg[1] += t
+    top_dates = sorted(by_dom, key=lambda k: (-by_dom[k][0], -by_dom[k][1], k))[:3]
+
+    top_days = sorted(spend, key=lambda x: (-x[1], x[0]))[:5]
+    return DailyPatterns(True, start, today, threshold, n_big, weekdays, month_parts, top_dates, top_days)
+
+
 def _category_month_totals(rows) -> dict[int, dict[tuple[int, int], Decimal]]:
     out: dict[int, dict[tuple[int, int], Decimal]] = {}
     for r in rows:
