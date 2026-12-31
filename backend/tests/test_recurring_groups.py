@@ -116,10 +116,12 @@ def test_patch_recurring_group_false_on_top_level_allowed(client, db_session):
 
 def test_patch_recurring_group_on_income_category_rejected(client, db_session):
     tc, user, *_ = client
-    inc = _cat(db_session, user, name="Pay", type=models.CategoryType.income)
+    inc_parent = _cat(db_session, user, name="Earnings", type=models.CategoryType.income)
+    inc = _cat(db_session, user, name="Pay", type=models.CategoryType.income, parent_id=inc_parent.id)
     db_session.commit()
     resp = tc.patch(f"/categories/{inc.id}", json={"recurring_group": True})
     assert resp.status_code == 400
+    assert "Only an expense category" in resp.json()["detail"]
     db_session.refresh(inc)
     assert not inc.recurring_group
 
@@ -195,12 +197,14 @@ def test_list_groups_monthly_matches_by_category(client, db_session):
         frequency=models.RecurringFrequency.yearly,
         month_of_year=3,
     )
+    sibling = _cat(db_session, user, name="Auto", parent_id=cat.parent_id)
+    _item(db_session, user, account, amount=Decimal("600.00"), category_id=sibling.id)
     db_session.commit()
     data = tc.get("/recurring/breakdown").json()
-    g = data["list_groups"][0]
+    g = next(x for x in data["list_groups"] if x["category_id"] == cat.id)
     assert Decimal(g["monthly"]) == Decimal("100.00")
     by_cat = next(x for x in data["by_category"] if x["group_id"] == cat.parent_id)
-    assert Decimal(by_cat["monthly"]) == Decimal(g["monthly"])
+    assert Decimal(by_cat["monthly"]) == Decimal("100.00") + Decimal("600.00")
 
 
 def test_unflagged_and_uncategorized_not_grouped(client, db_session):
@@ -209,7 +213,8 @@ def test_unflagged_and_uncategorized_not_grouped(client, db_session):
     other = models.User(username="other", hashed_password="x", display_name="O")
     db_session.add(other)
     db_session.flush()
-    foreign = _cat(db_session, other, name="Foreign", recurring_group=True)
+    foreign_parent = _cat(db_session, other, name="ForeignTop")
+    foreign = _cat(db_session, other, name="Foreign", parent_id=foreign_parent.id, recurring_group=True)
     _item(db_session, user, account, category_id=plain.id)
     _item(db_session, user, account, category_id=None)
     _item(db_session, user, account, category_id=foreign.id)
