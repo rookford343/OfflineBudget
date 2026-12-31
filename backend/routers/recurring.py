@@ -255,10 +255,10 @@ def get_breakdown(
             og["items"].append(out)
             og["monthly"] += monthly
 
-            # list_groups: the item's OWN category, if flagged (no parent
-            # rollup). A missing/foreign category never groups.
+            # list_groups: the item's OWN category, if it is a flagged subcategory (no
+            # parent rollup; a stale top-level flag is ignored). A missing/foreign category never groups.
             own = categories.get(item.category_id) if item.category_id else None
-            if own is not None and own.recurring_group:
+            if own is not None and own.recurring_group and own.parent_id is not None:
                 lst = "checking" if item.card_id is None else "card"
                 b = list_group_buckets.setdefault((lst, own.id), {
                     "list": lst, "category_id": own.id, "name": own.name,

@@ -39,7 +39,9 @@ interface PickerCategory {
 
 /** Sections for the "Choose groups" picker. `GET /categories` returns a tree
  *  (top-level rows with nested `children`), so flatten it first, then keep
- *  expense categories only, parents first with their children under them. */
+ *  expense categories only. Only subcategories can be groups, so each section
+ *  is a parent (heading) with its expense children (the checkable items);
+ *  parents with no children are dropped. */
 export function pickerSections(categories: PickerCategory[]): { parent: PickerCategory; children: PickerCategory[] }[] {
   const seen = new Set<number>();
   const flat: PickerCategory[] = [];
@@ -54,5 +56,6 @@ export function pickerSections(categories: PickerCategory[]): { parent: PickerCa
   return expense
     .filter((c) => !c.parent_id || !ids.has(c.parent_id))
     .sort(byName)
-    .map((parent) => ({ parent, children: expense.filter((c) => c.parent_id === parent.id).sort(byName) }));
+    .map((parent) => ({ parent, children: expense.filter((c) => c.parent_id === parent.id).sort(byName) }))
+    .filter((s) => s.children.length > 0);
 }

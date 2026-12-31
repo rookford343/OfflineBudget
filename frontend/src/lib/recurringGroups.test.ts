@@ -42,12 +42,18 @@ describe("pickerSections", () => {
       { id: 4, name: "Dining", type: "expense", parent_id: 1 },
     ] },
     { id: 2, name: "Necessities", type: "expense", parent_id: null, children: [] },
+    { id: 6, name: "Other", type: "expense", parent_id: null, children: [] },
     { id: 5, name: "Pay", type: "income", parent_id: null, children: [] },
   ];
   test("flattens the nested tree and lists subcategories under their parent", () => {
     const s = pickerSections(tree);
-    expect(s.map((x) => x.parent.name)).toEqual(["Necessities", "Wants"]);
-    expect(s[1].children.map((c) => c.name)).toEqual(["Dining", "Subscriptions"]);
+    expect(s.map((x) => x.parent.name)).toEqual(["Wants"]);
+    expect(s[0].children.map((c) => c.name)).toEqual(["Dining", "Subscriptions"]);
+  });
+  test("drops top-level categories with no expense subcategories", () => {
+    const names = pickerSections(tree).map((x) => x.parent.name);
+    expect(names).not.toContain("Necessities");
+    expect(names).not.toContain("Other");
   });
   test("skips income categories", () => {
     expect(pickerSections(tree).some((x) => x.parent.name === "Pay")).toBe(false);

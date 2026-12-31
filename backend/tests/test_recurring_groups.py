@@ -45,6 +45,12 @@ def _cat(db, user, **kw):
     return cat
 
 
+def _sub(db, user, **kw):
+    """A subcategory under a fresh top-level parent."""
+    parent = _cat(db, user, name=f"Top {kw.get('name', '')}")
+    return _cat(db, user, parent_id=parent.id, **kw)
+
+
 def _item(db, user, account, **kw):
     defaults = dict(
         user_id=user.id, account_id=account.id, name="Thing",
@@ -67,7 +73,7 @@ def _groups(test_client):
 
 def test_patch_sets_recurring_group(client, db_session):
     tc, user, *_ = client
-    cat = _cat(db_session, user, name="Home")
+    cat = _sub(db_session, user, name="Home")
     db_session.commit()
     resp = tc.patch(f"/categories/{cat.id}", json={"recurring_group": True})
     assert resp.status_code == 200
@@ -85,6 +91,26 @@ def test_patch_recurring_group_on_child_allowed(client, db_session):
     assert resp.status_code == 200
     assert resp.json()["recurring_group"] is True
     resp = tc.patch(f"/categories/{child.id}", json={"recurring_group": False})
+    assert resp.json()["recurring_group"] is False
+
+
+def test_patch_recurring_group_on_top_level_rejected(client, db_session):
+    tc, user, *_ = client
+    top = _cat(db_session, user, name="Wants")
+    db_session.commit()
+    resp = tc.patch(f"/categories/{top.id}", json={"recurring_group": True})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Only a subcategory can be a recurring group"
+    db_session.refresh(top)
+    assert not top.recurring_group
+
+
+def test_patch_recurring_group_false_on_top_level_allowed(client, db_session):
+    tc, user, *_ = client
+    top = _cat(db_session, user, name="Wants", recurring_group=True)
+    db_session.commit()
+    resp = tc.patch(f"/categories/{top.id}", json={"recurring_group": False})
+    assert resp.status_code == 200
     assert resp.json()["recurring_group"] is False
 
 
@@ -113,28 +139,18 @@ def test_flagged_child_groups_its_items_under_child_name(client, db_session):
     assert sorted(g["item_ids"]) == sorted([a.id, b.id])
 
 
-def test_flagged_parent_does_not_absorb_children_items(client, db_session):
+def test_flagged_top_level_category_ignored(client, db_session):
     tc, user, account, _ = client
     parent = _cat(db_session, user, name="Wants", recurring_group=True)
     child = _cat(db_session, user, name="Subscriptions", parent_id=parent.id)
-    direct = _item(db_session, user, account, amount=Decimal("50.00"), category_id=parent.id)
-    _item(db_session, user, account, amount=Decimal("70.00"), category_id=child.id)
+    _item(db_session, user, account, amount=Decimal("50.00"), category_id=parent.id)
+    kept = _item(db_session, user, account, amount=Decimal("70.00"), category_id=child.id)
+    db_session.commit()
+    assert _groups(tc) == []
+    child.recurring_group = True
     db_session.commit()
     groups = _groups(tc)
-    assert len(groups) == 1
-    assert groups[0]["category_id"] == parent.id
-    assert groups[0]["item_ids"] == [direct.id]
-    assert Decimal(groups[0]["monthly"]) == Decimal("50.00")
-
-
-def test_item_on_flagged_top_level_category_grouped(client, db_session):
-    tc, user, account, _ = client
-    cat = _cat(db_session, user, name="Charity", recurring_group=True)
-    it = _item(db_session, user, account, amount=Decimal("60.00"), category_id=cat.id)
-    db_session.commit()
-    groups = _groups(tc)
-    assert len(groups) == 1 and groups[0]["item_ids"] == [it.id]
-    assert groups[0]["name"] == "Charity"
+    assert len(groups) == 1 and groups[0]["item_ids"] == [kept.id]
 
 
 def test_card_item_on_flagged_child_grouped(client, db_session):
@@ -151,7 +167,7 @@ def test_card_item_on_flagged_child_grouped(client, db_session):
 
 def test_list_groups_split_by_checking_and_card(client, db_session):
     tc, user, account, card = client
-    cat = _cat(db_session, user, name="Home", recurring_group=True)
+    cat = _sub(db_session, user, name="Home", recurring_group=True)
     chk = _item(db_session, user, account, amount=Decimal("40.00"), category_id=cat.id)
     crd = _item(db_session, user, account, amount=Decimal("90.00"), category_id=cat.id, card_id=card.id)
     db_session.commit()
@@ -163,8 +179,8 @@ def test_list_groups_split_by_checking_and_card(client, db_session):
 
 def test_list_groups_ordered_by_monthly_desc_within_list(client, db_session):
     tc, user, account, _ = client
-    small = _cat(db_session, user, name="Small", recurring_group=True)
-    big = _cat(db_session, user, name="Big", recurring_group=True)
+    small = _sub(db_session, user, name="Small", recurring_group=True)
+    big = _sub(db_session, user, name="Big", recurring_group=True)
     _item(db_session, user, account, amount=Decimal("10.00"), category_id=small.id)
     _item(db_session, user, account, amount=Decimal("200.00"), category_id=big.id)
     db_session.commit()
@@ -173,7 +189,7 @@ def test_list_groups_ordered_by_monthly_desc_within_list(client, db_session):
 
 def test_list_groups_monthly_matches_by_category(client, db_session):
     tc, user, account, _ = client
-    cat = _cat(db_session, user, name="Insurance", recurring_group=True)
+    cat = _sub(db_session, user, name="Insurance", recurring_group=True)
     _item(
         db_session, user, account, amount=Decimal("1200.00"), category_id=cat.id,
         frequency=models.RecurringFrequency.yearly,
@@ -183,7 +199,7 @@ def test_list_groups_monthly_matches_by_category(client, db_session):
     data = tc.get("/recurring/breakdown").json()
     g = data["list_groups"][0]
     assert Decimal(g["monthly"]) == Decimal("100.00")
-    by_cat = next(x for x in data["by_category"] if x["group_id"] == cat.id)
+    by_cat = next(x for x in data["by_category"] if x["group_id"] == cat.parent_id)
     assert Decimal(by_cat["monthly"]) == Decimal(g["monthly"])
 
 
@@ -203,7 +219,7 @@ def test_unflagged_and_uncategorized_not_grouped(client, db_session):
 
 def test_inactive_income_and_card_payments_excluded(client, db_session):
     tc, user, account, _ = client
-    cat = _cat(db_session, user, name="Home", recurring_group=True)
+    cat = _sub(db_session, user, name="Home", recurring_group=True)
     keep = _item(db_session, user, account, amount=Decimal("30.00"), category_id=cat.id)
     _item(db_session, user, account, category_id=cat.id, is_active=False)
     _item(db_session, user, account, category_id=cat.id, type=models.RecurringType.income)

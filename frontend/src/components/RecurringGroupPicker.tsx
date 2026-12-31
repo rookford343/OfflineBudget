@@ -4,10 +4,10 @@ import { Layers } from "lucide-react";
 import { categoriesApi } from "../api";
 import { pickerSections } from "../lib/recurringGroups";
 
-/** "Choose groups": checklist of every expense category. A checked category
- *  becomes a collapsible group of the items filed directly on it (no parent
- *  rollup). Subcategories sit under their parent's name as a small heading;
- *  the parent is itself checkable since items can be filed on it. */
+/** "Choose groups": checklist of expense subcategories. A checked subcategory
+ *  becomes a collapsible group of the items filed directly on it. Each parent
+ *  name is a small non-checkable heading; top-level
+ *  categories can never be groups. */
 export default function RecurringGroupPicker() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -34,22 +34,20 @@ export default function RecurringGroupPicker() {
       {open && (
         <div className="card mt-2">
           <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
-            Checked categories fold into one collapsible header on the lists below.
+            Checked subcategories fold into one collapsible header on the lists below.
           </p>
           {mut.isError && (
             <p role="alert" className="mb-2 text-xs text-red-600 dark:text-red-400">Could not save that change.</p>
           )}
           {sections.length === 0 ? (
-            <p className="text-sm text-gray-400">No expense categories yet</p>
+            <p className="text-sm text-gray-400">No subcategories yet</p>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
               {sections.map(({ parent, children }) => (
                 <div key={parent.id}>
-                  {children.length > 0 && (
-                    <p className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-400">{parent.name}</p>
-                  )}
+                  <p className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-400">{parent.name}</p>
                   <ul className="grid gap-1">
-                    {[parent, ...children].map((c: any) => (
+                    {children.map((c: any) => (
                       <li key={c.id}>
                         <label className="flex min-h-[2.25rem] cursor-pointer items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
                           <input

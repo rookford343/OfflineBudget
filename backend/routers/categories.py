@@ -51,6 +51,8 @@ def update_category(
     cat = _get_or_404(db, user.id, cat_id)
     if body.recurring_group and cat.type != models.CategoryType.expense:
         raise HTTPException(status_code=400, detail="Only an expense category can be a recurring group")
+    if body.recurring_group and cat.parent_id is None:
+        raise HTTPException(status_code=400, detail="Only a subcategory can be a recurring group")
     for field, value in body.model_dump(exclude_none=True).items():
         setattr(cat, field, value)
     db.commit()

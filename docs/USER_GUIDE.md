@@ -64,6 +64,6 @@ To change which person an import belongs to, re-run the matching, or delete an i
 
 ## Recurring category groups
 
-On the Recurring tab, **Choose groups** lists your expense categories, with subcategories under their parent's name. Check the lowest-level category you want, for example Subscriptions, and the items filed directly on it fold into a single header at the top of Checking Expenses and Credit Card Charges, showing the category name, item count and monthly total. Click the header to expand it and edit the items inside. Checking a parent does not pull in its subcategories' items; check each one you want. A category used on both checking and card items gets a header in each list, each with its own total.
+On the Recurring tab, **Choose groups** lists your expense subcategories under their parent's name. Only subcategories can be groups; top-level categories such as Necessities or Wants never are. Check the subcategory you want, for example Subscriptions, and the items filed directly on it fold into a single header at the top of Checking Expenses and Credit Card Charges, showing the category name, item count and monthly total. Click the header to expand it and edit the items inside. A category used on both checking and card items gets a header in each list, each with its own total.
 
 Everything not in a group stays below an "Everything else" divider in due-day order. Uncheck a category to put its items back. This only changes how the lists look; no forecast, budget or email numbers change.
