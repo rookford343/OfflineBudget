@@ -75,3 +75,36 @@ def test_missing_parent_reading_never_gives_a_non_adding_receipt(db_session, mon
     for c in changes:
         assert c.math == () or _line_sum(c) == c.delta, c.key
 
+
+
+def _safety_margin_change(db, user):
+    return next(c for c in _explained(db, user, keys=SINCE_KEYS, receipt_keys=SINCE_RECEIPT_KEYS)
+                if c.key == "safety_margin")
+
+
+def test_a_non_derived_figure_with_a_reconciling_tree_gets_non_empty_math(db_session, monkeypatch):
+    # safety_margin has no parent: bumping its own stored row by exactly the
+    # amount its value moved makes its own tree reconcile to the delta.
+    user = _moved_world(db_session, monkeypatch)
+    _bump_old_receipt(db_session, user, "safety_margin", D("400.00"))
+    change = _safety_margin_change(db_session, user)
+    assert change.delta == D("-400.00")
+    assert change.math, "a reconciling tree must produce receipt lines"
+    assert _line_sum(change) == change.delta
+
+
+def test_an_unreadable_parent_reading_empties_only_that_figures_math(db_session, monkeypatch):
+    user = _moved_all(db_session, monkeypatch)
+    before = {c.key: c.math for c in _explained(
+        db_session, user, keys=SINCE_KEYS, receipt_keys=SINCE_RECEIPT_KEYS)}
+    assert before["spendable_week"]
+    snap = metric_history.latest_snapshot(db_session, user.id, "email")
+    parent = next(r for r in snap.readings if r.metric_key == "left_to_spend")
+    parent.explain_json = "{not json"
+    db_session.commit()
+    after = {c.key: c.math for c in _explained(
+        db_session, user, keys=SINCE_KEYS, receipt_keys=SINCE_RECEIPT_KEYS)}
+    assert after["spendable_week"] == ()
+    for key in before:
+        if key != "spendable_week":
+            assert after[key] == before[key], key

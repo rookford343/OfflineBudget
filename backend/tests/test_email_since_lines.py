@@ -2,6 +2,7 @@
 
 Invented figures only. "Today" is pinned to 2026-11-02 by test_parity_headline.
 """
+import re
 from datetime import datetime
 from decimal import Decimal
 from unittest.mock import patch
@@ -594,12 +595,27 @@ def test_no_receipt_section_when_safety_margin_did_not_move(db_session, monkeypa
 
 
 def test_receipt_activity_is_capped_with_an_and_more_line(db_session, monkeypatch):
+    from backend.services.summary_generator import CHANGES_MAX_REASONS
     user, _ = _world(db_session, monkeypatch)
-    causes = [_cause(text=f"Reason number {i}") for i in range(8)]
+    causes = [_cause(text=f"Reason number {i}") for i in range(CHANGES_MAX_REASONS + 2)]
     receipt = _receipt_chg("safety_margin", "Safety Margin", causes, [],
                            old="100.00", new="50.00", delta="-50.00")
     html, text = generate_daily_summary(db_session, user, since_changes=[receipt])
-    assert "and 2 more" in html and "and 2 more" in text
+    for body in (html, text):
+        assert f"Reason number {CHANGES_MAX_REASONS - 1}" in body
+        assert f"Reason number {CHANGES_MAX_REASONS}" not in body
+        assert "and 2 more" in body
+
+
+def test_a_same_causes_placeholder_never_renders_in_activity(db_session, monkeypatch):
+    from backend.services.metric_diff import Cause
+    user, _ = _world(db_session, monkeypatch)
+    placeholder = Cause(text="Same causes as Parent Figure", amount=None, parent_key="parent")
+    receipt = _receipt_chg("safety_margin", "Safety Margin", [placeholder, _cause(text="Real reason")], [],
+                           old="100.00", new="50.00", delta="-50.00")
+    html, text = generate_daily_summary(db_session, user, since_changes=[receipt])
+    assert "Same causes as" not in html and "Same causes as" not in text
+    assert "Real reason" in html and "Real reason" in text
 
 
 def test_receipt_text_is_escaped(db_session, monkeypatch):
@@ -716,8 +732,9 @@ def test_section_a_rows_and_change_row(db_session, monkeypatch):
     assert "Safety Margin: $1,840.00 → $1,515.00 (−$325.00)" in a
     assert "New charges" in a and "Estimate" in a and "Shop One −$125.00" in a
     assert "#b42318" in a  # down change is red
-    assert "<td style='padding:3px 0;font-size:13px;vertical-align:top;border-top:1px solid #e2e8f0;font-weight:600;color:#0f172a'>Change</td>" in a
-    assert a.count("−$325.00") >= 2  # header + Change row
+    change_row = re.search(r"<tr><td[^>]*>Change</td><td[^>]*>(.*?)</td></tr>", a)
+    assert change_row and "−$325.00" in change_row.group(0)
+    assert "font-weight:600" in change_row.group(0) and "#b42318" in change_row.group(0)
     assert "  Change: −$325.00" in text
     assert "  New charges: −$125.00 (" in text
 
@@ -752,24 +769,68 @@ def test_section_b_after_a_and_skips_figures_without_math(db_session, monkeypatc
     assert "At a glance" not in no_math
 
 
-def test_bridge_widths_in_range_and_zero_scale_safe(db_session, monkeypatch):
-    import re
+def _bars(html):
+    """Each bar table in the "At a glance" part as (left %, fill %, fill color, right %);
+    an absent spacer is 0, a 2px marker has fill "2px"."""
+    out = []
+    for table in re.findall(r"<table[^>]*><tr>((?:<td[^>]*>&nbsp;</td>)+)</tr></table>", html[html.index("At a glance"):]):
+        left = right = 0.0
+        fill, color, seen = None, None, False
+        for attrs in re.findall(r"<td ([^>]*)>&nbsp;</td>", table):
+            width = re.search(r"width='([\d.]+%?)'", attrs).group(1)
+            if "bgcolor" in attrs:
+                fill, color, seen = width, re.search(r"bgcolor='(#\w+)'", attrs).group(1), True
+            elif seen:
+                right = float(width.rstrip("%"))
+            else:
+                left = float(width.rstrip("%"))
+        out.append((left, fill, color, right))
+    return out
+
+
+def test_bridge_bars_have_exact_positions_and_colors(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    receipt = _receipt_chg(
+        "safety_margin", "Safety Margin", [],
+        [_math_line("Charges", "200.00", "0.00"), _math_line("Estimate", "100.00", "0.00"),
+         _math_line("Already counted", "50.00", "50.00")],
+        old="1000.00", new="700.00", delta="-300.00",
+    )
+    html, _ = _section(db_session, user, [receipt])
+    assert _bars(html) == [
+        (0.0, "100%", "#94a3b8", 0.0),   # Last email: 0 -> 1,000
+        (80.0, "20%", "#e5484d", 0.0),   # 1,000 -> 800
+        (70.0, "10%", "#e5484d", 20.0),  # 800 -> 700
+        (70.0, "2", "#94a3b8", 29.0),    # $0 line: 2px neutral marker at 700
+        (0.0, "70%", "#2563eb", 30.0),   # Now: 0 -> 700
+    ]
+    # the spacer cells carry HTML width attributes as well as CSS
+    assert "<td width='80%' style='width:80%;" in html
+
+
+def test_bridge_zero_scale_and_negative_values_are_safe(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     zero = _receipt_chg("a", "Zeroes", [], [_math_line("Nothing", "0.00", "0.00")],
                         old="0.00", new="0.00", delta="0.00")
     neg = _receipt_chg("b", "Negative", [], [_math_line("Dip", "50.00", "-250.00")],
                        old="100.00", new="-200.00", delta="-300.00")
-    html, _ = _section(db_session, user, [zero, neg, _two_line_receipt()])
-    b = html[html.index("At a glance"):]
-    rows = re.findall(r"<table[^>]*><tr>((?:<td[^>]*>&nbsp;</td>){3})</tr></table>", b)
-    assert rows
-    for row in rows:
-        widths = [float(w) for w in re.findall(r"width:([\d.]+)%", row)]
-        if len(widths) == 3:
-            assert all(0 <= w <= 100 for w in widths)
-            assert abs(sum(widths) - 100) < 0.05
-    assert "width:2px" in b  # the $0 line is a 2px neutral marker
-    assert "nan" not in b.lower() and "inf" not in b.lower()
+    html, _ = _section(db_session, user, [zero, neg])
+    bars = _bars(html)
+    assert len(bars) == 6
+    for left, fill, _, right in bars:
+        width = 2.0 if fill == "2" else float(fill.rstrip("%"))
+        assert 0 <= left <= 100 and 0 <= right <= 100
+        if fill != "2":
+            assert abs(left + width + right - 100) < 0.05
+    assert "nan" not in html.lower() and "inf" not in html.lower()
+
+
+def test_a_flat_change_row_reads_without_a_plus(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    receipt = _receipt_chg("a", "Flat", [], [_math_line("Up", "0.00", "5.00"), _math_line("Down", "5.00", "0.00")],
+                           old="10.00", new="10.00", delta="0.00")
+    html, text = _section(db_session, user, [receipt])
+    assert "  Change: $0.00" in text and "+$0.00" not in html and "+$0.00" not in text
 
 
 def test_text_version_has_no_bars(db_session, monkeypatch):

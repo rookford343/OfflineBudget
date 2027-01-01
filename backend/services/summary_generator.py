@@ -943,7 +943,9 @@ def _activity(ch, esc, money) -> tuple[str, list[str]]:
     """One figure's "Activity behind this" list: (html, text lines) -- its own
     causes via `_cause_item`, capped at CHANGES_MAX_REASONS then "and N more".
     A line cause that is purely its own short form (no amount) is dropped."""
-    causes = [c for c in ch.causes if c.head or c.text != c.short]
+    # Never a "Same causes as ..." placeholder (it points at another figure's list), nor a
+    # line cause that is purely its own short form.
+    causes = [c for c in ch.causes if not c.parent_key and (c.head or c.text != c.short)]
     if not causes:
         return "", []
     shown, extra = causes[:CHANGES_MAX_REASONS], max(len(causes) - CHANGES_MAX_REASONS, 0)
@@ -974,7 +976,7 @@ def _receipt_block(ch, money, signed_money, esc) -> tuple[str, list[str]]:
     No math: header and activity only."""
     if ch.old_value is not None and ch.new_value is not None:
         header = (f"{ch.label}: {_value_money(ch.old_value, money)} → "
-                  f"{_value_money(ch.new_value, money)} ({signed_money(ch.delta)})")
+                  f"{_value_money(ch.new_value, money)} ({_flat_money(ch.delta, money, signed_money)})")
     else:
         header = f"{ch.label}: {signed_money(ch.delta)}"
     html = f"<p style='margin:14px 0 4px;font-size:14px;color:#0f172a;{_WRAP}'><b>{esc(header)}</b></p>"
@@ -1003,9 +1005,9 @@ def _receipt_block(ch, money, signed_money, esc) -> tuple[str, list[str]]:
         rows_html += (
             f"<tr><td style='{cell};border-top:1px solid #e2e8f0;font-weight:600;color:#0f172a'>Change</td>"
             f"<td style='{cell};border-top:1px solid #e2e8f0;text-align:right;white-space:nowrap;"
-            f"padding-left:12px;font-weight:600;color:{total_color}'>{signed_money(ch.delta)}</td></tr>"
+            f"padding-left:12px;font-weight:600;color:{total_color}'>{_flat_money(ch.delta, money, signed_money)}</td></tr>"
         )
-        text_lines.append(f"  Change: {signed_money(ch.delta)}")
+        text_lines.append(f"  Change: {_flat_money(ch.delta, money, signed_money)}")
         html += (
             "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
             f"style='width:100%;border-collapse:collapse'>{rows_html}</table>"
@@ -1022,19 +1024,23 @@ def _bar_row(label_html: str, left: float, width: float, color: str, marker: boo
     """One bridge row: label | 3-cell bar table (spacer, colored, spacer) | amount.
     `left`/`width` are percentages of the axis; a marker is a 2px neutral tick."""
     width = max(width, 1.0)
-    left = min(max(left, 0.0), 100.0 - width)
-    right = 100.0 - left - width
+    left = round(min(max(left, 0.0), 100.0 - width), 2)
+    width = round(width, 2)
+    right = round(100.0 - left - width, 2)
     fill = "height:10px;line-height:10px;font-size:0;padding:0"
+
+    def spacer(pct: float) -> str:
+        # A zero-width spacer is left out entirely; some clients give an empty cell a minimum width.
+        return f"<td width='{pct:g}%' style='width:{pct:g}%;{fill}'>&nbsp;</td>" if pct > 0 else ""
+
     mid = (
         f"<td width='2' bgcolor='{_NEUTRAL_BAR}' style='width:2px;background:{_NEUTRAL_BAR};{fill}'>&nbsp;</td>"
         if marker else
-        f"<td bgcolor='{color}' style='width:{width:.2f}%;background:{color};{fill}'>&nbsp;</td>"
+        f"<td width='{width:g}%' bgcolor='{color}' style='width:{width:g}%;background:{color};{fill}'>&nbsp;</td>"
     )
     bar = (
         "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-        "style='width:100%;border-collapse:collapse'><tr>"
-        f"<td style='width:{left:.2f}%;{fill}'>&nbsp;</td>{mid}"
-        f"<td style='width:{right:.2f}%;{fill}'>&nbsp;</td></tr></table>"
+        f"style='width:100%;border-collapse:collapse'><tr>{spacer(left)}{mid}{spacer(right)}</tr></table>"
     )
     cell = "padding:3px 0;font-size:12px;vertical-align:middle"
     return (
