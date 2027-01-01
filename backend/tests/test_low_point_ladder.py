@@ -245,8 +245,6 @@ def test_a_bill_turning_due_unposted_does_not_move_rows():
     bill = _t("Rent", "-300.00", recurring_item_id=1)
     yesterday = _walk("1000.00", {1: [bill], 3: [_t("Gift", "-10.00")]}, first=date(2026, 12, 31))
     today = _walk("1000.00", {0: [bill], 2: [_t("Gift", "-10.00")]}, first=date(2027, 1, 1))
-    # walk seeds differ by construction; make yesterday's opening (Dec 31) and today's (Jan 1) both explained by the same bank balance
-    yesterday = [d.model_copy(update={"projected_balance": d.projected_balance}) for d in yesterday]
     old = _bank_ladder(yesterday, date(2027, 1, 3), "1000.00", as_of=date(2026, 12, 31))
     new = _bank_ladder(today, date(2027, 1, 3), "1000.00", as_of=date(2027, 1, 1))
     assert replay(old) == replay(new)
@@ -283,3 +281,21 @@ def test_snapshot_falls_back_when_a_ladder_disagrees_with_the_low(db_session, mo
         ex = real(*a, **kw)
         return ex.model_copy(update={"result": ex.result + D("0.01")})
     _assert_single_rows(_fallback_snapshot(db_session, monkeypatch, off_by_a_cent))
+
+
+def test_only_the_overdue_payoff_is_named_beside_one_the_anchor_overrode():
+    """Two locked payoff lines on today: one overdue and replanned (in the walk
+    balance), one due today that the anchor overrode (not in it)."""
+    as_of = date(2027, 1, 2)
+    overdue = _t("CC Payment: Visa", "-300.00", is_cc_payment=True, is_cc_locked=True)
+    overridden = _t("CC Payment: Amex", "-200.00", is_cc_payment=True, is_cc_locked=True)
+    days = [
+        _entry(date(2027, 1, 1), "1000.00", moved=True),
+        _entry(as_of, "700.00", [overridden, overdue], moved=True, delta=D("5.00")),
+        _entry(date(2027, 1, 3), "700.00"),
+    ]
+    ex = _bank_ladder(days, date(2027, 1, 3), "1000.00", as_of=as_of)
+    assert replay(ex) == D("700.00")
+    adj = next(r for r in ex.rows if r.label == "Forecast adjustments to today")
+    assert [(c.label, c.amount) for c in adj.children] == [
+        ("CC Payment: Visa · overdue, not posted yet", D("-300.00"))]

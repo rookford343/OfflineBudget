@@ -42,12 +42,14 @@ actual diffs as two parts. A checkpoint that moved the walked balance is a
 from __future__ import annotations
 
 from datetime import date
+from itertools import combinations
 from decimal import Decimal
 from typing import Callable, Sequence
 
 from backend import schemas
 from backend.services.explain import ExplainBuilder, replay
 
+_MAX_OVERDUE_CANDIDATES = 8
 _CARD_PREFIXES = ("CC Payment", "CC Estimate", "Payment in transit")
 
 
@@ -101,22 +103,26 @@ def _adjustments(
     # A card payoff replanned onto today after a same-day anchor (overdue,
     # unpaid): not actual, not pending, added after the anchor, so it is in the
     # walk balance but not in the bank's. Named only when it explains the
-    # whole remaining difference exactly (a payoff due today that the anchor
-    # overrode is not in the balance and must not be named).
+    # remaining difference exactly (a payoff due today that the anchor overrode
+    # is not in the balance and must not be named; the rest stays in Other difference).
     residual = opening.projected_balance - bank_balance - counted - named[0]
     if _last_anchor(days, opening_idx) == opening_idx:
         overdue = [
             t for t in opening.transactions
             if not t.is_actual and not t.is_pending and _is_card_line(t)
         ]
-        total = [Decimal("0")]
-        for t in overdue:
-            line_amount = t.amount
-            total[0] += line_amount
-        if overdue and total[0] == residual:
-            for t in overdue:
-                _add(f"{t.name} · overdue, not posted yet", t.amount)
-            residual -= total[0]
+        # Which of them are really in the balance: the smallest set of lines
+        # whose sum is the whole gap (earliest lines first on a tie).
+        candidates = overdue[:_MAX_OVERDUE_CANDIDATES]
+        amounts = [t.amount for t in candidates]
+        for size in range(1, len(candidates) + 1):
+            match = next((c for c in combinations(range(len(candidates)), size)
+                          if sum(amounts[i] for i in c) == residual), None)
+            if match is not None:
+                for i in match:
+                    _add(f"{candidates[i].name} · overdue, not posted yet", amounts[i])
+                residual -= sum(amounts[i] for i in match)
+                break
     if residual:
         _add("Other difference", residual)
     return out
@@ -157,7 +163,7 @@ def low_point_ladder(
     # the last checkpoint that moved the balance) stay in their kind row with the
     # same label they had while still ahead, so an unposted bill that becomes due
     # does not move rows between emails. Only with a bank balance to start from.
-    counted_sum = [Decimal("0")]
+    counted_amounts: list[Decimal] = []
     if bank_balance is not None:
         for day in days[_last_anchor(days, opening_idx) + 1:opening_idx + 1]:
             for t in day.transactions:
@@ -166,10 +172,9 @@ def low_point_ladder(
                 group = _group(t)
                 _put(group, f"{t.name} ({day.date:%b %-d}) · estimate",
                      t.amount if group == "Money in" else -t.amount, child_note(t) if child_note else None)
-                line_amount = t.amount
-                counted_sum[0] += line_amount
+                counted_amounts.append(t.amount)
 
-    counted = counted_sum[0]
+    counted = sum(counted_amounts, Decimal("0"))
 
     for day in days[opening_idx + 1:low_idx + 1]:
         stamp = f"{day.date:%b %-d}"
