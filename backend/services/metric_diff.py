@@ -752,35 +752,77 @@ def _close_math(
     return lines if total(lines) == delta else ()
 
 
-def _receipt_math(
+def _receipt_sources(
     prev: models.MetricReading, reading: MetricReadingData, readings: list[MetricReadingData],
-    delta: Decimal,
-) -> tuple[schemas.HistoryMathLine, ...]:
-    """Before/after receipt lines for a since-last-email change. A figure
-    derived from a parent (see DERIVED_FROM) has only a thin divide skeleton
-    of its own -- the parent's Explanation carries the real itemized lines,
-    so when a parent is resolvable the math comes from the parent's old and
-    new readings instead, the same substitution `_parent_causes` makes for
-    causes. `reading.explain` is already the live Explanation, so no
-    transient MetricReading is needed for the "new" side the way
-    `_transient_reading` builds one for `explain_change` -- `math_lines`
-    only ever needs the two Explanation trees. `()` when a stored receipt
-    cannot be read or does not add up to `delta` (a missing parent reading
-    falls back to the figure's own tree, which is then checked the same way)."""
-    old_source, new_explain = prev, reading.explain
-    from_parent = False
+) -> tuple[models.MetricReading, schemas.Explanation, bool]:
+    """(stored reading, live Explanation, from a parent) a since-last-email
+    receipt is diffed from. A figure derived from a parent (see DERIVED_FROM)
+    has only a thin divide skeleton of its own -- the parent's Explanation
+    carries the real itemized lines, so when a parent is resolvable the
+    receipt comes from the parent's old and new readings, the same
+    substitution `_parent_causes` makes for causes."""
     parent_key = DERIVED_FROM.get(reading.key)
     if parent_key is not None:
         prev_parent = _reading_of(prev.snapshot, parent_key)
         parent_reading = next((r for r in readings if r.key == parent_key), None)
         if prev_parent is not None and parent_reading is not None:
-            old_source, new_explain = prev_parent, parent_reading.explain
-            from_parent = True
+            return prev_parent, parent_reading.explain, True
+    return prev, reading.explain, False
+
+
+FORMAT_CHANGED = (
+    "The breakdown for this number changed format today; from the next email each change is itemized."
+)
+
+
+def _format_changed(old_source: models.MetricReading, new_explain: schemas.Explanation) -> bool:
+    """True when the stored and live explanations share no row label at all
+    (e.g. a single row replaced by a ladder): a diff would only list every row
+    as added or removed, so the email says the format changed instead."""
+    try:
+        old_labels = {label for label, _ in _rows(schemas.Explanation.model_validate_json(old_source.explain_json))}
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
+        return False
+    new_labels = {label for label, _ in _rows(new_explain)}
+    return bool(old_labels) and bool(new_labels) and old_labels.isdisjoint(new_labels)
+
+
+def _receipt_math(
+    prev: models.MetricReading, reading: MetricReadingData, readings: list[MetricReadingData],
+    delta: Decimal,
+) -> tuple[schemas.HistoryMathLine, ...]:
+    """Before/after receipt lines for a since-last-email change, from
+    `_receipt_sources` (`math_lines` only ever needs the two Explanation
+    trees). `()` when a stored receipt cannot be read, does not add up to
+    `delta` (a missing parent reading falls back to the figure's own tree,
+    which is then checked the same way), or the breakdown changed format."""
+    old_source, new_explain, from_parent = _receipt_sources(prev, reading, readings)
+    if _format_changed(old_source, new_explain):
+        return ()
     try:
         lines = tuple(math_lines(schemas.Explanation.model_validate_json(old_source.explain_json), new_explain))
     except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
         return ()
     return _close_math(lines, reading.key, delta, derived=from_parent)
+
+
+def _email_causes(
+    causes: list[Cause], prev: models.MetricReading, changed_format: bool,
+) -> list[Cause]:
+    """The causes the email shows: a calculation change as a short line (the
+    long changelog sentence stays in the app's history popup), and, when the
+    breakdown changed format, just that one line after it instead of every row
+    as added or removed."""
+    cur_version = CALC_VERSION
+    out: list[Cause] = []
+    for c in causes:
+        if c.text.startswith("calculation changed ("):
+            out.append(Cause(f"Calculation updated (v{prev.snapshot.calc_version} → v{cur_version})", None))
+        elif not changed_format:
+            out.append(c)
+    if changed_format:
+        out.append(Cause(FORMAT_CHANGED, None))
+    return out
 
 
 def explain_since_last_email(
@@ -815,6 +857,8 @@ def explain_since_last_email(
             cur = _transient_reading(user.id, reading, sources_json, as_of, taken_at)
             causes = _causes_or_fallback(db, user.id, reading.key, prev, cur)
             math = _receipt_math(prev, reading, readings, delta) if reading.key in receipt_keys else ()
+            old_source, new_explain, _ = _receipt_sources(prev, reading, readings)
+            causes = _email_causes(causes, prev, _format_changed(old_source, new_explain))
             moved.append((reading, delta, causes, old_value, math))
         except Exception:  # noqa: BLE001 -- one bad stored reading drops only its own entry
             logger.exception("Change history: no since-last-email changes for %s", reading.key)

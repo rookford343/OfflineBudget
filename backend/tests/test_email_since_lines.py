@@ -1031,3 +1031,54 @@ def test_activity_omits_line_cause_echoing_receipt_row(db_session, monkeypatch):
     act = html[html.index("Activity behind this"):]
     assert "Lowest point through Feb 25 +$200.00" not in act and "Unrelated bill changed" in act
     assert "Unrelated bill changed" in text
+
+
+# ── Format changes between emails ───────────────────────────────────────────
+
+def _store_single_row(db, key, label="Old single row"):
+    snap = metric_history.latest_snapshot(db, user_id_of(db), "email")
+    row = next(r for r in snap.readings if r.metric_key == key)
+    old = schemas.Explanation.model_validate_json(row.explain_json)
+    row.explain_json = schemas.Explanation(
+        title=old.title, result=old.result,
+        rows=[schemas.ExplainRow(op="start", label=label, amount=old.result),
+              schemas.ExplainRow(op="result", label=old.title, amount=old.result)],
+    ).model_dump_json()
+    db.commit()
+
+
+def user_id_of(db):
+    return db.query(models.User).first().id
+
+
+def test_disjoint_breakdown_labels_give_one_short_line_and_no_receipt_rows(db_session, monkeypatch):
+    from backend.services.metric_diff import FORMAT_CHANGED
+    user = _moved_world(db_session, monkeypatch)
+    _set_previous(db_session, user, "lookahead_minimum", D("-400.00"))
+    _store_single_row(db_session, "lookahead_minimum")
+    change = next(c for c in _explained(db_session, user, receipt_keys=frozenset({"lookahead_minimum"}))
+                  if c.key == "lookahead_minimum")
+    assert change.math == ()
+    assert [c.text for c in change.causes] == [FORMAT_CHANGED]
+
+
+def test_shared_breakdown_labels_keep_the_normal_receipt(db_session, monkeypatch):
+    from backend.services.metric_diff import FORMAT_CHANGED
+    user = _moved_world(db_session, monkeypatch)
+    _bump_old_receipt_row(db_session, user, "safety_margin", "This month's card bills", D("-400.00"))
+    changes = _explained(db_session, user, receipt_keys=frozenset({"safety_margin"}))
+    change = next(c for c in changes if c.key == "safety_margin")
+    assert [m.label for m in change.math] == ["This month's card bills"]
+    assert FORMAT_CHANGED not in [c.text for c in change.causes]
+
+
+def test_a_calculation_change_is_one_short_cause_in_the_email_only(db_session, monkeypatch):
+    from backend.services.calc_version import CALC_VERSION
+    user = _moved_world(db_session, monkeypatch)
+    snap = metric_history.latest_snapshot(db_session, user.id, "email")
+    snap.calc_version = CALC_VERSION - 2
+    db_session.commit()
+    change = next(c for c in _explained(db_session, user) if c.key == "safety_margin")
+    texts = [c.text for c in change.causes]
+    assert f"Calculation updated (v{CALC_VERSION - 2} → v{CALC_VERSION})" in texts
+    assert not any(t.startswith("calculation changed") for t in texts)
