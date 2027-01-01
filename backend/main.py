@@ -311,18 +311,13 @@ def _run_bank_sync_locked() -> None:
     from backend.database import SessionLocal
     from backend import models
     from backend.services.bank_sync_service import sync_all
-    from backend.services.transfer_verification import verify_scheduled_transfers
     from backend.services import scheduler_state
     db = SessionLocal()
     scheduler_state.record_attempt(db, "bank_sync")
     try:
         sync_all(db)
-        for user in db.query(models.User).filter(models.User.is_active == True).all():
-            try:
-                verify_scheduled_transfers(db, user.id)
-            except Exception as exc:
-                logger.error("Transfer verification failed for %s: %s", user.username, exc)
-                db.rollback()
+        # sync_all ends in settle_after_sync, which verifies scheduled planned
+        # transfers for every synced user after all providers finished.
         # sync_connection is the only writer of BankConnection.status/last_error
         # and already isolates per-connection failures, so it's the more
         # precise signal for "did the sync actually work" than this

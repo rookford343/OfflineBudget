@@ -209,10 +209,21 @@ def auto_settle_planned_expenses(db: Session, user_id: int) -> list[Settlement]:
 
 
 def settle_after_sync(db: Session, user_ids) -> None:
-    """Run auto-settle once per user after a sync's providers have all
-    finished, committing per user. A failure here must never fail the sync
-    that already committed, nor stop the next user."""
+    """Run the post-sync bookkeeping once per user after a sync's providers
+    have all finished, committing per step: verify scheduled planned
+    transfers, then auto-settle planned expenses. Every sync path (7am full,
+    Plaid-only, manual Sync Now) ends here, so a real transfer stops
+    double-counting with its plan right after it posts. A failure in either
+    step must never fail the sync that already committed, nor stop the other
+    step or the next user."""
+    from backend.services.transfer_verification import verify_scheduled_transfers
     for user_id in sorted(set(user_ids)):
+        try:
+            verify_scheduled_transfers(db, user_id)
+            db.commit()
+        except Exception as exc:  # noqa: BLE001 -- best-effort after a committed sync
+            logger.error("Planned-transfer verification failed for user %s: %s", user_id, exc)
+            db.rollback()
         try:
             auto_settle_planned_expenses(db, user_id)
             db.commit()
