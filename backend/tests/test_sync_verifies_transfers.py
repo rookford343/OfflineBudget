@@ -89,3 +89,17 @@ def test_verified_transfer_leaves_the_forecast(db_session):
     assert "Planned Transfer from Savings" in str(names())
     planned_auto_settle.settle_after_sync(db_session, [user.id])
     assert "Planned Transfer from Savings" not in str(names())
+
+
+def test_csv_import_verifies_scheduled_transfer(db_session):
+    from backend import schemas
+    from backend.services.import_service import run_import
+    user, checking, transfer, txn = _seed(db_session, "importer")
+    db_session.delete(txn)  # the real transfer arrives via the file, not a sync
+    db_session.commit()
+    rows = [schemas.ImportConfirmRow(date=date(2026, 12, 31), description="Online Transfer from SAV",
+                                     amount=Decimal("500.00"))]
+    run_import(db_session, user, rows, account_id=checking.id, card_id=None)
+    db_session.refresh(transfer)
+    assert transfer.status == models.PlannedTransferStatus.verified
+    assert transfer.verified_transaction_id is not None

@@ -1,5 +1,6 @@
 """Shared import logic used by both the HTTP router and CLI."""
 from __future__ import annotations
+import logging
 import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -10,6 +11,10 @@ from backend.services.csv_parser import ParsedRow
 from backend.services.auto_categorizer import categorize
 from backend.services.card_matching import card_matches_description
 from backend.services.statement_reconcile import _FULL_COVERAGE_SLOP
+from backend.services.redact import redact_secrets
+from backend.services.transfer_verification import verify_scheduled_transfers
+
+logger = logging.getLogger(__name__)
 
 # ACH/bank noise suffixes to strip before matching
 _ACH_NOISE = re.compile(
@@ -678,4 +683,12 @@ def run_import(
             imported += 1
 
     db.commit()
+    # A file import can bring in the real transfer a scheduled plan is waiting
+    # for; verify now so the two don't double-count until the next bank sync.
+    try:
+        verify_scheduled_transfers(db, user.id)
+    except Exception as exc:  # noqa: BLE001 -- best-effort after a committed import
+        logger.error("Planned-transfer verification failed after import for user %s: %s",
+                     user.id, redact_secrets(str(exc)))
+        db.rollback()
     return schemas.ImportConfirmResponse(imported=imported, skipped_duplicates=skipped)

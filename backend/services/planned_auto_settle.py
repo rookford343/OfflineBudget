@@ -11,7 +11,7 @@ settled it by hand. Until then it double-counted:
     against a real transaction that already moved the balance, so a charge
     or deposit that lands before `expected_date` was counted twice.
 
-Run once per user after every bank sync (bank_sync_service.settle_after_sync).
+Run once per user after every bank sync (planned_auto_settle.settle_after_sync).
 Matching, per unsettled plan routed to a card or an account:
 
   - same card (`card_id` wins) or same account (`account_id`);
@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session
 
 from backend import models
 from backend.services.card_matching import match_payment_card
+from backend.services.redact import redact_secrets
 from backend.services.spending_helpers import is_card_payment, looks_like_internal_transfer
 
 logger = logging.getLogger(__name__)
@@ -222,11 +223,11 @@ def settle_after_sync(db: Session, user_ids) -> None:
             verify_scheduled_transfers(db, user_id)
             db.commit()
         except Exception as exc:  # noqa: BLE001 -- best-effort after a committed sync
-            logger.error("Planned-transfer verification failed for user %s: %s", user_id, exc)
+            logger.error("Planned-transfer verification failed for user %s: %s", user_id, redact_secrets(str(exc)))
             db.rollback()
         try:
             auto_settle_planned_expenses(db, user_id)
             db.commit()
         except Exception as exc:  # noqa: BLE001 -- best-effort after a committed sync
-            logger.error("Planned-expense auto-settle failed for user %s: %s", user_id, exc)
+            logger.error("Planned-expense auto-settle failed for user %s: %s", user_id, redact_secrets(str(exc)))
             db.rollback()
