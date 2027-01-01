@@ -702,8 +702,36 @@ def _ancestor_key(key: str, labels: dict[str, str]) -> str | None:
     return None
 
 
+# The last row of a derived figure's receipt: the parent's lines explain the
+# parent's change, and the figure is only a share of it, so this row carries
+# the rest and the receipt adds up to the figure's own change.
+ADJUST_LABEL: dict[str, str] = {
+    "spendable_week": "This week's share",
+    "spendable_today": "Today's share",
+    "safety_margin_week": "This week's share",
+    "safety_margin_today": "Today's share",
+}
+
+
+def _close_math(
+    lines: tuple[schemas.HistoryMathLine, ...], key: str, delta: Decimal, *, derived: bool,
+) -> tuple[schemas.HistoryMathLine, ...]:
+    """`lines` made to add up exactly to `delta`: a parent-sourced receipt
+    gets one share row for the remainder (when it is a cent or more); any
+    receipt that still does not add up is `()`, never a wrong one."""
+    def total(ls: tuple[schemas.HistoryMathLine, ...]) -> Decimal:
+        return sum(((m.new or Decimal(0)) - (m.old or Decimal(0)) for m in ls), Decimal(0))
+
+    remainder = delta - total(lines)
+    if derived and key in ADJUST_LABEL and abs(remainder) >= CENT:
+        lines = (*lines, schemas.HistoryMathLine(
+            label=ADJUST_LABEL[key], old=Decimal(0), new=remainder, parts=[]))
+    return lines if total(lines) == delta else ()
+
+
 def _receipt_math(
     prev: models.MetricReading, reading: MetricReadingData, readings: list[MetricReadingData],
+    delta: Decimal,
 ) -> tuple[schemas.HistoryMathLine, ...]:
     """Before/after receipt lines for a since-last-email change. A figure
     derived from a parent (see DERIVED_FROM) has only a thin divide skeleton
@@ -714,18 +742,22 @@ def _receipt_math(
     transient MetricReading is needed for the "new" side the way
     `_transient_reading` builds one for `explain_change` -- `math_lines`
     only ever needs the two Explanation trees. `()` when a stored receipt
-    cannot be read."""
+    cannot be read or does not add up to `delta` (a missing parent reading
+    falls back to the figure's own tree, which is then checked the same way)."""
     old_source, new_explain = prev, reading.explain
+    from_parent = False
     parent_key = DERIVED_FROM.get(reading.key)
     if parent_key is not None:
         prev_parent = _reading_of(prev.snapshot, parent_key)
         parent_reading = next((r for r in readings if r.key == parent_key), None)
         if prev_parent is not None and parent_reading is not None:
             old_source, new_explain = prev_parent, parent_reading.explain
+            from_parent = True
     try:
-        return tuple(math_lines(schemas.Explanation.model_validate_json(old_source.explain_json), new_explain))
+        lines = tuple(math_lines(schemas.Explanation.model_validate_json(old_source.explain_json), new_explain))
     except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
         return ()
+    return _close_math(lines, reading.key, delta, derived=from_parent)
 
 
 def explain_since_last_email(
@@ -759,7 +791,7 @@ def explain_since_last_email(
                 continue
             cur = _transient_reading(user.id, reading, sources_json, as_of, taken_at)
             causes = _causes_or_fallback(db, user.id, reading.key, prev, cur)
-            math = _receipt_math(prev, reading, readings) if reading.key in receipt_keys else ()
+            math = _receipt_math(prev, reading, readings, delta) if reading.key in receipt_keys else ()
             moved.append((reading, delta, causes, old_value, math))
         except Exception:  # noqa: BLE001 -- one bad stored reading drops only its own entry
             logger.exception("Change history: no since-last-email changes for %s", reading.key)

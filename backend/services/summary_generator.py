@@ -110,7 +110,7 @@ SINCE_KEYS = (SINCE_SPENDABLE, SINCE_MARGIN, SINCE_NEXT_MONTH, SINCE_QUARTER, SI
 # Keys that get the full itemized receipt (old/new value + math lines) in the
 # "What changed" section below, instead of being folded into its shared
 # top-line + reasons list -- see explain_since_last_email's receipt_keys.
-SINCE_RECEIPT_KEYS = frozenset({SINCE_MARGIN})
+SINCE_RECEIPT_KEYS = frozenset(SINCE_KEYS)
 
 
 def _lowest_row_since(label: str, since: dict[str, str]) -> str | None:
