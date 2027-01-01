@@ -1,0 +1,164 @@
+"""A low point's explanation as a ladder of the forecast-walk entries behind it.
+
+Invented figures only. The ladder must replay to the low, keep stable row
+labels, and make the email receipt (metric_diff.math_lines) name the exact items
+that moved a low.
+"""
+from datetime import date
+from decimal import Decimal
+
+from backend import schemas
+from backend.services.explain import children_consistent, replay
+from backend.services.low_point_explain import low_point_ladder
+from backend.services.metric_diff import math_lines
+from backend.tests.test_parity_headline import TODAY as HEADLINE_TODAY, _headline_fixture, _pin_today
+from backend.services.budget_snapshot import compute_budget_snapshot
+
+D = Decimal
+AS_OF = date(2026, 12, 30)
+
+
+def _t(name, amount, *, actual=False, **kw):
+    amount = D(amount)
+    return schemas.ForecastTransaction(
+        name=name, amount=amount, type="income" if amount > 0 else "expense",
+        category_name=None, is_actual=actual, **kw,
+    )
+
+
+def _walk(start, spec, first=AS_OF):
+    """Days from `first`; spec = {day offset: [transactions]}. Balances are walked."""
+    days, bal = [], D(start)
+    n = max(spec) + 1 if spec else 1
+    for i in range(n):
+        txns = spec.get(i, [])
+        bal += sum((t.amount for t in txns), D("0"))
+        days.append(schemas.ForecastEntry(
+            date=date.fromordinal(first.toordinal() + i), projected_balance=bal, transactions=txns))
+    return days
+
+
+def _ladder(days, low_date, **kw):
+    return low_point_ladder(days, low_date, as_of=AS_OF, title="3-month lowest point", note="Lowest.", **kw)
+
+
+def _mixed():
+    return _walk("1000.00", {
+        1: [_t("Paycheck", "500.00"), _t("Rent", "-300.00", recurring_item_id=1)],
+        2: [_t("CC Payment: Visa", "-200.00", is_cc_payment=True, is_cc_locked=True),
+            _t("Planned Transfer to Savings", "-50.00", is_transfer=True, is_planned_transfer=True),
+            _t("Gift", "-25.00")],
+        3: [_t("Refund", "10.00")],
+    })
+
+
+def test_ladder_replays_to_low():
+    days = _mixed()
+    ex = _ladder(days, days[3].date)
+    assert ex is not None
+    assert replay(ex) == ex.result == days[3].projected_balance
+    assert children_consistent(ex)
+    assert ex.rows[0].op == "start" and ex.rows[0].label == "Checking now"
+    assert ex.rows[0].amount == days[0].projected_balance
+    assert ex.rows[-1].op == "result"
+
+
+def test_ladder_groups_rows_with_stable_labels():
+    days = _mixed()
+    ex = _ladder(days, days[3].date)
+    labels = [r.label for r in ex.rows]
+    assert labels == ["Checking now", "Money in", "Bills", "Card payments", "Other planned", "3-month lowest point"]
+    money_in = ex.rows[1]
+    assert [c.label for c in money_in.children] == [
+        "Paycheck (Dec 31) · estimate", "Refund (Jan 2) · estimate"]
+    other = ex.rows[4]
+    assert {c.label for c in other.children} == {"Planned Transfer to Savings (Jan 1) · estimate", "Gift (Jan 1) · estimate"}
+    # No dates in row labels; a low on an earlier day drops rows that no longer apply.
+    short = _ladder(days, days[1].date)
+    assert [r.label for r in short.rows] == ["Checking now", "Money in", "Bills", "3-month lowest point"]
+    assert replay(short) == days[1].projected_balance
+
+
+def test_low_on_the_opening_day_is_just_the_start():
+    days = _mixed()
+    ex = _ladder(days, AS_OF)
+    assert [r.op for r in ex.rows] == ["start", "result"]
+    assert replay(ex) == days[0].projected_balance
+
+
+def test_estimate_then_actual_diff_names_both():
+    """Dan's worked example: the Dec 31 paycheck estimate is replaced by the
+    actual payroll, and the real savings transfer posts."""
+    before = _walk("5000.00", {
+        1: [_t("Danny's Paycheck 2", "6600.00")],
+        3: [_t("Rent", "-3000.00", recurring_item_id=1)],
+    })
+    after = _walk("5000.00", {
+        1: [_t("Payroll", "6515.72", actual=True), _t("Transfer from Savings", "2000.00", actual=True, is_transfer=True)],
+        3: [_t("Rent", "-3000.00", recurring_item_id=1)],
+    })
+    low = date(2027, 1, 2)
+    old, new = _ladder(before, low), _ladder(after, low)
+    lines = math_lines(old, new)
+    assert [l.label for l in lines] == ["Money in"]
+    parts = {p.label: p.delta for p in lines[0].parts}
+    assert parts == {
+        "Danny's Paycheck 2 (Dec 31) · estimate": D("-6600.00"),
+        "Payroll (Dec 31)": D("6515.72"),
+        "Transfer from Savings (Dec 31)": D("2000.00"),
+    }
+    assert sum(parts.values()) == D("1915.72")
+    assert new.result - old.result == D("1915.72")
+
+
+def test_rollover_without_new_activity_has_no_math_lines():
+    yesterday = _walk("1000.00", {1: [], 2: [_t("Rent", "-300.00", recurring_item_id=1)],
+                                  4: [_t("Paycheck", "500.00")]})
+    today = _walk("1000.00", {1: [_t("Rent", "-300.00", recurring_item_id=1)],
+                              3: [_t("Paycheck", "500.00")]}, first=date(2026, 12, 31))
+    low = date(2027, 1, 3)
+    old = low_point_ladder(yesterday, low, as_of=AS_OF, title="t", note="n")
+    new = low_point_ladder(today, low, as_of=date(2026, 12, 31), title="t", note="n")
+    assert math_lines(old, new) == []
+
+
+def test_replay_mismatch_falls_back_to_single_row():
+    days = _mixed()
+    # A balance the entries do not explain (no anchor flagged) -> no ladder at all.
+    days[2] = days[2].model_copy(update={"projected_balance": days[2].projected_balance + D("7.00")})
+    days[3] = days[3].model_copy(update={"projected_balance": days[3].projected_balance + D("7.00")})
+    assert _ladder(days, days[3].date) is None
+    assert _ladder(_mixed(), date(2020, 1, 1)) is None
+
+
+def test_anchor_correction_becomes_a_child_of_other_planned():
+    days = _mixed()
+    fixed = days[1].model_copy(update={"projected_balance": days[1].projected_balance - D("40.00"),
+                                       "anchor_moved": True, "anchor_delta": D("-40.00")})
+    shifted = [days[0], fixed] + [d.model_copy(update={"projected_balance": d.projected_balance - D("40.00")}) for d in days[2:]]
+    ex = _ladder(shifted, shifted[3].date)
+    assert replay(ex) == shifted[3].projected_balance
+    other = next(r for r in ex.rows if r.label == "Other planned")
+    assert "Balance correction (Dec 31)" in [c.label for c in other.children]
+
+
+def test_snapshot_values_unchanged(db_session, monkeypatch):
+    """Explanation shape only: every headline value matches the pre-ladder build."""
+    _pin_today(monkeypatch, HEADLINE_TODAY)
+    user, checking = _headline_fixture(db_session)
+    s = compute_budget_snapshot(db_session, user, checking.id, as_of=HEADLINE_TODAY)
+    assert {k: str(getattr(s, k)) for k in (
+        "safety_margin", "safety_margin_weekly", "safety_margin_today", "safety_margin_per_day",
+        "lookahead_minimum", "lookahead_minimum_date", "next_month_minimum",
+        "next_month_minimum_date", "left_to_spend", "spendable_today")} == {
+        "safety_margin": "16251.56", "safety_margin_weekly": "3922.79", "safety_margin_today": "653.80",
+        "safety_margin_per_day": "855.35", "lookahead_minimum": "16351.56",
+        "lookahead_minimum_date": "2026-11-24", "next_month_minimum": "21176.95",
+        "next_month_minimum_date": "2026-12-08", "left_to_spend": "2525.78", "spendable_today": "101.61"}
+    for key, total in (("lookahead_minimum", s.lookahead_minimum), ("next_month_minimum", s.next_month_minimum),
+                       ("safety_margin", s.safety_margin)):
+        ex = s.explain[key]
+        assert replay(ex) == ex.result == total
+        assert children_consistent(ex)
+    assert s.explain["lookahead_minimum"].rows[0].label == "Checking now"
+    assert s.explain["safety_margin"].rows[0].label == "Checking now"

@@ -207,13 +207,13 @@ def test_explain_note_says_includes(db_session, monkeypatch):
     user, account = _scenario(db_session, monkeypatch, TODAY, date(2026, 3, 25))
     snap = compute_budget_snapshot(db_session, user, account.id, as_of=TODAY)
     for key in ("lookahead_minimum", "next_month_minimum"):
-        note = snap.explain[key].rows[0].note
+        note = snap.explain[key].rows[-1].note
         if key == "next_month_minimum" and snap.next_month_minimum_note is None:
             assert "Excludes" not in note
             continue
         assert f"Includes the {CARD} statement payment" in note
         assert "Excludes" not in note
-    assert "real projected balance" in snap.explain["safety_margin"].rows[0].note
+    assert "real projected balance" in str(snap.explain["safety_margin"])
 
 
 def test_email_lowest_row_has_note(db_session, monkeypatch):

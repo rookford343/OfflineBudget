@@ -61,13 +61,15 @@ def test_lookahead_and_safety_margin_list_the_card_lines_up_to_the_low_date(db_s
     )
 
     for key in ("lookahead_minimum", "safety_margin"):
-        kids = snap.explain[key].rows[0].informational_children
+        # The ladder's "Card payments" row holds the walk's card lines as real children.
+        card_row = next(r for r in snap.explain[key].rows if r.label == "Card payments")
+        kids = card_row.children
         matching = [c for c in kids if "CC Payment: TestCard" in c.label]
         assert len(matching) == 1, f"{key}: expected exactly one TestCard line, got {kids}"
         child = matching[0]
-        assert child.amount == Decimal("-3000.00")
+        assert child.amount == Decimal("3000.00")
         assert child.note == f"Statement balance, due {due:%b %-d}."
-        assert f"{due:%b %-d}" in child.label, "label carries the date the line falls on"
+        assert child.label == f"CC Payment: TestCard ({due:%b %-d}) · estimate" or f"{due:%b %-d}" in child.label
 
 
 def test_recent_close_line_appears_within_seven_days_and_not_after(db_session):

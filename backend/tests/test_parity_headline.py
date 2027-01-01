@@ -178,11 +178,11 @@ def test_each_cards_next_payment_agrees_across_forecast_explain_and_model(db_ses
                 forecast_line.setdefault(name, (date.fromisoformat(row["date"]), abs(D(str(t["amount"])))))
 
     explain_line: dict[str, tuple[str, Decimal]] = {}
-    low_row = snap.explain["lookahead_minimum"].rows[0]
-    for child in low_row.informational_children:
-        label_date, _, name = child.label.partition(" — ")
-        if not name.startswith(("CC Payment: ", "CC Estimate: ")):
-            continue  # the statement-closed heads-up shares this list
+    card_row = next(r for r in snap.explain["lookahead_minimum"].rows if r.label == "Card payments")
+    for child in card_row.children:
+        # "<CC Payment: Card> (Nov 5) · estimate" -> name, date
+        name, _, rest = child.label.rpartition(" (")
+        label_date = rest.split(")", 1)[0]
         card_name = name.split(": ", 1)[1]
         explain_line.setdefault(card_name, (label_date, abs(child.amount)))
 

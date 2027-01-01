@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend import models
 from backend.schemas import BudgetSnapshot, CardSnapshot, WeeklyLow, WeeklyDigestCategory, MerchantSpendingEntry, ExplainChild
 from backend.services.explain import ExplainBuilder
+from backend.services.low_point_explain import low_point_ladder
 from backend.services.card_matching import card_matches_description
 from backend.services.forecast_walk import floor_add_backs, floor_balances, floor_mask, locked_payoff_in_balance, standard_walk
 from backend.services.cushion import DEFAULT_CUSHION, cushion_for, cushion_status
@@ -1191,10 +1192,23 @@ def compute_budget_snapshot(
         _cc_line_children(display_window.days, as_of, display_min_date)
         + _recent_close_children(active_cards, as_of)
     )
-    safety_margin_builder = ExplainBuilder("Safety Margin").start(
-        f"Lowest point through {safety_window_end:%b %-d}", safety_low_real, note=safety_low_note,
-        informational_children=safety_cc_line_children,
+    def _ladder_cc_note(t):
+        return _cc_basis_note(t.basis) if t.name.startswith(("CC Payment: ", "CC Estimate: ")) else None
+
+    # Each low as a ladder of the walk entries behind it (low_point_explain);
+    # None (the walk can't be replayed to that day) keeps today's single row.
+    safety_ladder = low_point_ladder(
+        lookahead_window.days, safety_low_date, as_of=as_of, title="Safety Margin",
+        note=safety_low_note, child_note=_ladder_cc_note,
     )
+    safety_margin_builder = ExplainBuilder("Safety Margin")
+    if safety_ladder is not None and safety_ladder.result == safety_low_real:
+        safety_margin_builder.rows.extend(safety_ladder.rows[:-1])
+    else:
+        safety_margin_builder.start(
+            f"Lowest point through {safety_window_end:%b %-d}", safety_low_real, note=safety_low_note,
+            informational_children=safety_cc_line_children,
+        )
     for card_name, add_back in safety_low_add_backs:
         safety_margin_builder.add(
             f"Locked {card_name} payment added back", add_back,
@@ -1224,6 +1238,32 @@ def compute_budget_snapshot(
             "Card one-offs already charged", one_offs_on_card,
             note="Planned one-offs settled on a card this month (already inside card spending)",
         )
+    lookahead_note = _low_note(display_min_date, _cause_note(display_window, display_min_date))
+    next_month_note = (
+        "Lowest projected checking balance next month"
+        + (f", on {next_month_min_date:%b %-d}" if next_month_min_date else "")
+        + "."
+        + _includes_sentence(_cause_note(display_window, next_month_min_date))
+    )
+    lookahead_explanation = low_point_ladder(
+        display_window.days, display_min_date, as_of=as_of, title="3-month lowest point",
+        note=lookahead_note, note_on_result=True, child_note=_ladder_cc_note,
+        start_informational_children=_recent_close_children(active_cards, as_of),
+    )
+    if lookahead_explanation is None or lookahead_explanation.result != display_min:
+        lookahead_explanation = ExplainBuilder("3-month lowest point").start(
+            "Lowest projected checking balance", display_min, note=lookahead_note,
+            informational_children=lookahead_informational_children,
+        ).build(display_min)
+    next_month_explanation = low_point_ladder(
+        display_window.days, next_month_min_date, as_of=as_of, title=f"Lowest point in {next_month_label}",
+        note=next_month_note, note_on_result=True, child_note=_ladder_cc_note,
+    )
+    if next_month_explanation is None or next_month_explanation.result != next_month_min:
+        next_month_explanation = ExplainBuilder(f"Lowest point in {next_month_label}").start(
+            "Lowest projected checking balance", next_month_min, note=next_month_note,
+            informational_children=_cc_line_children(display_window.days, as_of, next_month_min_date),
+        ).build(next_month_min)
     explain = {
         "left_to_spend": left_to_spend_builder.build(left_to_spend),
         "spendable_week": weekly_explanation(
@@ -1252,19 +1292,8 @@ def compute_budget_snapshot(
             .start("Safety Margin today", safety_margin_today)
             .build(safety_margin_per_day)
         ),
-        "lookahead_minimum": ExplainBuilder("3-month lowest point")
-            .start("Lowest projected checking balance", display_min, note=_low_note(display_min_date, _cause_note(display_window, display_min_date)),
-                   informational_children=lookahead_informational_children)
-            .build(display_min),
-        "next_month_minimum": ExplainBuilder(f"Lowest point in {next_month_label}")
-            .start("Lowest projected checking balance", next_month_min,
-                   note="Lowest projected checking balance next month"
-                        + (f", on {next_month_min_date:%b %-d}" if next_month_min_date else "")
-                        + "."
-                        + _includes_sentence(_cause_note(display_window, next_month_min_date)),
-                   informational_children=_cc_line_children(
-                       display_window.days, as_of, next_month_min_date))
-            .build(next_month_min),
+        "lookahead_minimum": lookahead_explanation,
+        "next_month_minimum": next_month_explanation,
     }
 
     return BudgetSnapshot(

@@ -301,10 +301,15 @@ def test_safety_margin_panel_rows_sum_to_the_safety_low(db_session, monkeypatch)
 
     snap = compute_budget_snapshot(db_session, user, acct.id, as_of=TODAY)
     rows = snap.explain["safety_margin"].rows
-    assert rows[0].op == "start" and rows[0].amount == real
+    assert rows[0].op == "start" and rows[0].label == "Checking now"
+    ladder = [r for r in rows if r.op in ("start",) or r.label in ("Money in", "Bills", "Card payments", "Other planned")]
+    ladder_low = ladder[0].amount
+    for r in ladder[1:]:
+        ladder_low += r.amount if r.op == "add" else -r.amount
+    assert ladder_low == real
     added = [r for r in rows if r.op == "add" and r.label.startswith("Locked ")]
     assert [r.label for r in added] == ["Locked Alpha Card payment added back"]
     assert added[0].amount == Decimal("4000.00")
     # start + locked add-backs is exactly the floor Safety Margin used.
-    assert rows[0].amount + sum((r.amount for r in added), Decimal("0")) == floor
+    assert ladder_low + sum((r.amount for r in added), Decimal("0")) == floor
     assert replay(snap.explain["safety_margin"]) == snap.safety_margin

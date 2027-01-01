@@ -522,6 +522,8 @@ def _bump_old_receipt_row(db, user, key, row_index, amount):
     snap = metric_history.latest_snapshot(db, user.id, "email")
     row = next(r for r in snap.readings if r.metric_key == key)
     explain = schemas.Explanation.model_validate_json(row.explain_json)
+    if isinstance(row_index, str):
+        row_index = next(i for i, r in enumerate(explain.rows) if r.label == row_index)
     explain.rows[row_index].amount += amount
     row.explain_json = explain.model_dump_json()
     db.commit()
@@ -536,8 +538,9 @@ def test_receipt_math_comes_from_the_parent_when_the_childs_own_tree_is_thin(db_
     Bumping two of the parent's stored rows proves the receipt's math comes
     from the parent's real lines, not the child's thin skeleton."""
     user = _moved_world(db_session, monkeypatch)
-    _bump_old_receipt_row(db_session, user, "safety_margin", 1, D("50.00"))
-    _bump_old_receipt_row(db_session, user, "safety_margin", 2, D("-30.00"))
+    # The rows after the low-point ladder: card bills subtracted, card bills charged added.
+    _bump_old_receipt_row(db_session, user, "safety_margin", "This month's card bills", D("50.00"))
+    _bump_old_receipt_row(db_session, user, "safety_margin", "Card bills already charged", D("-30.00"))
     changes = _explained(db_session, user, receipt_keys=frozenset({"safety_margin_week"}))
     change = next(c for c in changes if c.key == "safety_margin_week")
     labels = [m.label for m in change.math]

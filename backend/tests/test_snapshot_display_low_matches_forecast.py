@@ -19,7 +19,8 @@ inside next month. A paycheck on 4/15 ends the locked-payoff dip, so the
 from datetime import date, timedelta
 from decimal import Decimal
 
-from backend import models
+from backend import models, schemas
+from backend.services.explain import replay
 from backend.services import budget_snapshot
 from backend.services.budget_snapshot import compute_budget_snapshot
 from backend.services.forecast_engine import build_forecast
@@ -115,4 +116,6 @@ def test_safety_margin_still_reads_the_walk_without_this_months_card_bills(db_se
     charged_so_far = Decimal("0")  # and it hasn't been charged yet (3/25)
     assert snap.safety_margin == floor_low - cc_budget_total + charged_so_far
     assert snap.explain["safety_margin"].result == snap.safety_margin
-    assert snap.explain["safety_margin"].rows[0].amount == floor_low
+    sm_rows = snap.explain["safety_margin"].rows
+    ladder_end = next(i for i, r in enumerate(sm_rows) if r.label == "This month's card bills")
+    assert replay(schemas.Explanation(title="t", result=floor_low, rows=sm_rows[:ladder_end])) == floor_low

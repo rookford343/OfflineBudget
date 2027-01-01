@@ -170,8 +170,8 @@ def test_next_month_minimum_explain_is_static_and_replays(db_session, monkeypatc
     ex = snap.explain["next_month_minimum"]
     assert ex.title.startswith("Lowest point in ")
     assert replay(ex) == snap.next_month_minimum
-    assert ex.rows[0].note.startswith("Lowest projected checking balance next month")
-    assert "$" not in ex.rows[0].note
+    assert ex.rows[-1].note.startswith("Lowest projected checking balance next month")
+    assert "$" not in ex.rows[-1].note
 
 
 def test_checking_balance_with_live_pending_rows(db_session, monkeypatch):
