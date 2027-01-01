@@ -870,43 +870,11 @@ CHANGES_MAX_ITEMS = 5
 CHANGES_MAX_REASONS = 6
 
 
-def _reasons(changes) -> list[tuple]:
-    """The distinct reasons across all moved figures, in order of first
-    appearance: (cause, labels of the figures it moved, in `changes` order).
-    A group matches on head + (name, amount) rows, a line on its text. A "Same causes
-    as" placeholder is no reason; its figure counts as moved by every reason
-    of the parent."""
-    by_key = {ch.key: ch for ch in changes}
-
-    def causes_of(ch, depth=0):
-        if ch.causes and ch.causes[0].parent_key and depth < 8:
-            parent = by_key.get(ch.causes[0].parent_key)
-            return causes_of(parent, depth + 1) if parent is not None else []
-        return [] if ch.causes and ch.causes[0].parent_key else ch.causes
-
-    order: dict[tuple, list] = {}
-    for ch in changes:
-        for c in causes_of(ch):
-            # Unlike statement_for's `not c.short` filter, this only drops a line
-            # cause whose text is purely its own short form (no amount added) —
-            # the popup has a math-lines fallback table for every line cause, the
-            # email doesn't, so the email keeps any line cause that still names a
-            # real figure. Deliberately different filters; don't unify them.
-            if not c.head and c.text == c.short:
-                continue
-            ident = ("g", c.head, tuple(c.rows)) if c.head else ("l", c.text)
-            entry = order.setdefault(ident, [c, []])
-            if ch.label not in entry[1]:
-                entry[1].append(ch.label)
-    return [(c, labels) for c, labels in order.values()]
-
-
 def _cause_item(c, esc, money) -> tuple[str, list[str]]:
     """One cause's own markup: its grouped `head` with up to CHANGES_MAX_ITEMS
     `rows` (then an "and N more" line), or its plain `text` -- the rendering
     a reason gets in the shared top-line list, reused verbatim for a receipt
-    figure's own "What changed" causes (see `_receipt_block`), so the two
-    lists can never render a cause differently."""
+    figure's "Activity behind this" list (see `_receipt_block`)."""
     rows = [(n, "" if a is None else money(a)) for n, a in c.rows] if c.head else []
     kept, hidden = rows[:CHANGES_MAX_ITEMS], max(len(rows) - CHANGES_MAX_ITEMS, 0)
     sub = "".join(
@@ -949,116 +917,199 @@ def _math_figures(old: Decimal | None, new: Decimal | None, money, signed_money)
     return f"{_value_money(old, money)} → {_value_money(new, money)}"
 
 
-def _receipt_block(ch, money, signed_money, esc, wrap) -> tuple[str, list[str]]:
-    """The full itemized receipt for the one figure (if any) whose key is in
-    `receipt_keys` (see explain_since_last_email): its own header (old → new,
-    signed delta), a "What changed" sub-section listing its own causes --
-    never collapsed to "Same causes as ..." -- capped at CHANGES_MAX_ITEMS
-    like the shared reasons list, and a "How the number moved" sub-section
-    walking `ch.math` line by line with a bold total row. ("", []) when `ch`
-    is None (nothing moved this batch, or the email names no receipt figure)
-    or, for the math sub-section alone, when `ch.math` is empty (mirrors
-    WhatChanged.tsx's `row.math.length > 0` guard)."""
-    if ch is None:
+_DOWN_TEXT, _UP_TEXT, _MUTED_TEXT = "#b42318", "#067647", "#64748b"
+_DOWN_BAR, _UP_BAR, _NEUTRAL_BAR, _NOW_BAR = "#e5484d", "#30a46c", "#94a3b8", "#2563eb"
+_HALF_CENT = Decimal("0.005")
+
+
+def _line_change(m) -> Decimal:
+    """A math line's own change, exactly as Task 1 reconciles it to the delta."""
+    return (m.new or Decimal(0)) - (m.old or Decimal(0))
+
+
+def _flat_money(amount: Decimal, money, signed_money) -> str:
+    """A signed change, but a flat one reads "$0.00" rather than "+$0.00"."""
+    return money(amount) if abs(amount) < _HALF_CENT else signed_money(amount)
+
+
+def _change_colors(amount: Decimal) -> tuple[str, str]:
+    """(text color, bar color) for a signed change: red down, green up, grey flat."""
+    if abs(amount) < _HALF_CENT:
+        return _MUTED_TEXT, _NEUTRAL_BAR
+    return (_UP_TEXT, _UP_BAR) if amount > 0 else (_DOWN_TEXT, _DOWN_BAR)
+
+
+def _activity(ch, esc, money) -> tuple[str, list[str]]:
+    """One figure's "Activity behind this" list: (html, text lines) -- its own
+    causes via `_cause_item`, capped at CHANGES_MAX_REASONS then "and N more".
+    A line cause that is purely its own short form (no amount) is dropped."""
+    causes = [c for c in ch.causes if c.head or c.text != c.short]
+    if not causes:
         return "", []
-    old_v, new_v = _value_money(ch.old_value, money), _value_money(ch.new_value, money)
-    header_text = f"{ch.label}: {old_v} → {new_v} ({signed_money(ch.delta)})"
-    header_html = f"{esc(ch.label)}: {old_v} → {new_v} ({signed_money(ch.delta)})"
-
-    causes, extra = ch.causes[:CHANGES_MAX_ITEMS], max(len(ch.causes) - CHANGES_MAX_ITEMS, 0)
-    cause_items_html = ""
-    cause_text_lines: list[str] = []
-    for c in causes:
-        item_html, item_text_lines = _cause_item(c, esc, money)
-        cause_items_html += f"<li style='margin:4px 0'>{item_html}</li>"
-        cause_text_lines.append(f"- {item_text_lines[0]}")
-        cause_text_lines += item_text_lines[1:]
-    if extra > 0:
-        cause_items_html += f"<li style='margin:4px 0;color:#64748b'>and {extra} more</li>"
-        cause_text_lines.append(f"- and {extra} more")
-
-    sub_heading = "margin:10px 0 2px;font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:.03em"
+    shown, extra = causes[:CHANGES_MAX_REASONS], max(len(causes) - CHANGES_MAX_REASONS, 0)
+    items_html, lines = "", []
+    for c in shown:
+        item_html, item_lines = _cause_item(c, esc, money)
+        items_html += f"<li style='margin:4px 0'>{item_html}</li>"
+        lines.append(f"- {item_lines[0]}")
+        lines += item_lines[1:]
+    if extra:
+        items_html += f"<li style='margin:4px 0;color:{_MUTED_TEXT}'>and {extra} more</li>"
+        lines.append(f"- and {extra} more")
+    sub_heading = f"margin:10px 0 2px;font-size:12px;color:{_MUTED_TEXT};text-transform:uppercase;letter-spacing:.03em"
     html = (
-        f"<p style='margin:10px 0 4px;font-size:14px;color:#0f172a;{wrap}'><b>{header_html}</b></p>"
-        f"<p style='{sub_heading}'>What changed</p>"
-        f"<ul style='margin:0;padding-left:20px;font-size:13px;color:#0f172a;{wrap}'>{cause_items_html}</ul>"
+        f"<p style='{sub_heading}'>Activity behind this</p>"
+        f"<ul style='margin:0;padding-left:20px;font-size:13px;color:#0f172a;{_WRAP}'>{items_html}</ul>"
     )
-    text_lines = [header_text, "What changed", *cause_text_lines]
+    return html, ["Activity behind this", *lines]
+
+
+_WRAP = "white-space:normal;word-break:break-word;overflow-wrap:break-word"
+
+
+def _receipt_block(ch, money, signed_money, esc) -> tuple[str, list[str]]:
+    """Section A for one figure: header (old -> new, signed delta), a table of
+    its math lines (label + colored signed change, muted old -> new and parts)
+    closing on a bold "Change" row, then its own "Activity behind this" list.
+    No math: header and activity only."""
+    if ch.old_value is not None and ch.new_value is not None:
+        header = (f"{ch.label}: {_value_money(ch.old_value, money)} → "
+                  f"{_value_money(ch.new_value, money)} ({signed_money(ch.delta)})")
+    else:
+        header = f"{ch.label}: {signed_money(ch.delta)}"
+    html = f"<p style='margin:14px 0 4px;font-size:14px;color:#0f172a;{_WRAP}'><b>{esc(header)}</b></p>"
+    text_lines = [header]
 
     if ch.math:
-        total = _math_figures(ch.old_value, ch.new_value, money, signed_money)
-        math_items_html = "".join(
-            f"<li style='margin:2px 0'>{esc(m.label)}: {_math_figures(m.old, m.new, money, signed_money)}"
-            + "".join(
-                f"<div style='padding-left:16px;color:#64748b'>{esc(p.label)} {signed_money(p.delta)}</div>"
-                for p in m.parts
-            ) + "</li>"
-            for m in ch.math
-        )
-        html += (
-            f"<p style='{sub_heading}'>How the number moved</p>"
-            f"<ul style='margin:0;padding-left:20px;font-size:13px;color:#0f172a;{wrap}'>"
-            f"{math_items_html}<li style='margin:2px 0;font-weight:600'>{esc(ch.label)}: {total}</li></ul>"
-        )
-        text_lines.append("How the number moved")
+        cell = "padding:3px 0;font-size:13px;vertical-align:top"
+        rows_html = ""
         for m in ch.math:
-            text_lines.append(f"  {m.label}: {_math_figures(m.old, m.new, money, signed_money)}")
+            change = _line_change(m)
+            text_color, _ = _change_colors(change)
+            detail = _math_figures(m.old, m.new, money, signed_money)
+            parts_html = "".join(
+                f"<div style='color:{_MUTED_TEXT};font-size:12px'>{esc(p.label)} {signed_money(p.delta)}</div>"
+                for p in m.parts
+            )
+            rows_html += (
+                f"<tr><td style='{cell};color:#0f172a;{_WRAP}'>{esc(m.label)}"
+                f"<div style='color:{_MUTED_TEXT};font-size:12px'>{esc(detail)}</div>{parts_html}</td>"
+                f"<td style='{cell};text-align:right;white-space:nowrap;padding-left:12px;color:{text_color}'>"
+                f"{_flat_money(change, money, signed_money)}</td></tr>"
+            )
+            text_lines.append(f"  {m.label}: {_flat_money(change, money, signed_money)} ({detail})")
             text_lines += [f"    {p.label} {signed_money(p.delta)}" for p in m.parts]
-        text_lines.append(f"  {ch.label}: {total}")
+        total_color, _ = _change_colors(ch.delta)
+        rows_html += (
+            f"<tr><td style='{cell};border-top:1px solid #e2e8f0;font-weight:600;color:#0f172a'>Change</td>"
+            f"<td style='{cell};border-top:1px solid #e2e8f0;text-align:right;white-space:nowrap;"
+            f"padding-left:12px;font-weight:600;color:{total_color}'>{signed_money(ch.delta)}</td></tr>"
+        )
+        text_lines.append(f"  Change: {signed_money(ch.delta)}")
+        html += (
+            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
+            f"style='width:100%;border-collapse:collapse'>{rows_html}</table>"
+        )
 
+    act_html, act_lines = _activity(ch, esc, money)
+    html += act_html
+    text_lines += [f"  {ln}" for ln in act_lines]
     return html, text_lines
 
 
+def _bar_row(label_html: str, left: float, width: float, color: str, marker: bool,
+             amount_html: str) -> str:
+    """One bridge row: label | 3-cell bar table (spacer, colored, spacer) | amount.
+    `left`/`width` are percentages of the axis; a marker is a 2px neutral tick."""
+    width = max(width, 1.0)
+    left = min(max(left, 0.0), 100.0 - width)
+    right = 100.0 - left - width
+    fill = "height:10px;line-height:10px;font-size:0;padding:0"
+    mid = (
+        f"<td width='2' bgcolor='{_NEUTRAL_BAR}' style='width:2px;background:{_NEUTRAL_BAR};{fill}'>&nbsp;</td>"
+        if marker else
+        f"<td bgcolor='{color}' style='width:{width:.2f}%;background:{color};{fill}'>&nbsp;</td>"
+    )
+    bar = (
+        "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
+        "style='width:100%;border-collapse:collapse'><tr>"
+        f"<td style='width:{left:.2f}%;{fill}'>&nbsp;</td>{mid}"
+        f"<td style='width:{right:.2f}%;{fill}'>&nbsp;</td></tr></table>"
+    )
+    cell = "padding:3px 0;font-size:12px;vertical-align:middle"
+    return (
+        f"<tr><td style='{cell};width:34%;padding-right:8px;color:#0f172a;{_WRAP}'>{label_html}</td>"
+        f"<td style='{cell}'>{bar}</td>"
+        f"<td style='{cell};width:22%;padding-left:8px;text-align:right;white-space:nowrap'>{amount_html}</td></tr>"
+    )
+
+
+def _bridge_block(ch, money, signed_money, esc) -> str:
+    """Section B for one figure with math: "Last email", each line as a bar
+    spanning its running total before -> after, then "Now". The axis runs from
+    min(0, lowest total) to max(0, highest total), so a negative figure keeps
+    its bar and an all-zero figure cannot divide by zero."""
+    totals = [ch.old_value]
+    for m in ch.math:
+        totals.append(totals[-1] + _line_change(m))
+    totals.append(ch.new_value)
+    lo, hi = min(Decimal(0), *totals), max(Decimal(0), *totals)
+    span = float(hi - lo) or 1.0
+
+    def pct(v: Decimal) -> float:
+        return float(v - lo) / span * 100.0
+
+    def anchor(label: str, v: Decimal, color: str, bold: bool) -> str:
+        left, right = pct(min(Decimal(0), v)), pct(max(Decimal(0), v))
+        amt = esc(_value_money(v, money))
+        name = esc(label)
+        if bold:
+            name, amt = f"<b>{name}</b>", f"<b>{amt}</b>"
+        return _bar_row(name, left, right - left, color, abs(v) < _HALF_CENT, amt)
+
+    rows = anchor("Last email", ch.old_value, _NEUTRAL_BAR, False)
+    for i, m in enumerate(ch.math):
+        change = _line_change(m)
+        text_color, bar_color = _change_colors(change)
+        a, b = pct(totals[i]), pct(totals[i + 1])
+        rows += _bar_row(
+            esc(m.label), min(a, b), abs(b - a), bar_color, abs(change) < _HALF_CENT,
+            f"<span style='color:{text_color}'>{_flat_money(change, money, signed_money)}</span>",
+        )
+    rows += anchor("Now", ch.new_value, _NOW_BAR, True)
+    return (
+        f"<p style='margin:12px 0 4px;font-size:13px;color:#0f172a;{_WRAP}'><b>{esc(ch.label)}</b></p>"
+        "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
+        f"style='width:100%;border-collapse:collapse'>{rows}</table>"
+    )
+
+
 def _changes_section(changes: list | None, section) -> tuple[str, str]:
-    """The closing "What changed since last email" section: (html, text),
-    both empty when nothing moved. One line of moved figures, then each
-    reason once, scoped to the figures that aren't getting the full receipt
-    treatment below (see `_receipt_block`) -- the one figure in `changes`
-    carrying its own old/new value and math (SINCE_RECEIPT_KEYS) gets its own
-    itemized receipt instead of folding into this shared list."""
+    """The closing "What changed since last email" section: (html, text), both
+    empty when nothing moved. Section A: one receipt per moved figure
+    (`_receipt_block`). Then, HTML only, section B "At a glance": a bridge-bar
+    chart for each figure that has math. Text carries section A alone."""
     if not changes:
         return "", ""
     from backend.services.metric_diff import money, signed_money
     esc = html_lib.escape
     title = "What changed since last email"
-    wrap = "white-space:normal;word-break:break-word;overflow-wrap:break-word"
-    receipt = next((ch for ch in changes if ch.old_value is not None), None)
-    others = [ch for ch in changes if ch.old_value is None]
 
-    others_html, others_text_lines = "", []
-    if others:
-        all_labels = [ch.label for ch in others]
-        top_pairs = [f"{ch.label} {signed_money(ch.delta)}" for ch in others]
-        reasons = _reasons(others)
-        shown, extra = reasons[:CHANGES_MAX_REASONS], len(reasons) - CHANGES_MAX_REASONS
-        top_html = " · ".join(f"<span style='white-space:nowrap'>{esc(t)}</span>" for t in top_pairs)
-        others_text_lines = [" · ".join(top_pairs)]
-        items_html = ""
-        for c, labels in shown:
-            item_html, item_text_lines = _cause_item(c, esc, money)
-            moved = labels != all_labels
-            note = f"Moved: {', '.join(labels)}" if moved else ""
-            items_html += (
-                f"<li style='margin:4px 0'>{item_html}"
-                + (f"<div style='font-size:12px;color:#64748b'>{esc(note)}</div>" if note else "")
-                + "</li>"
-            )
-            others_text_lines.append(f"- {item_text_lines[0]}")
-            others_text_lines += item_text_lines[1:]
-            if note:
-                others_text_lines.append(f"    {note}")
-        if extra > 0:
-            items_html += f"<li style='margin:4px 0;color:#64748b'>and {extra} more reasons</li>"
-            others_text_lines.append(f"- and {extra} more reasons")
-        others_html = (
-            f"<p style='margin:10px 0 4px;font-size:14px;color:#0f172a;{wrap}'><b>{top_html}</b></p>"
-            f"<ul style='margin:0;padding-left:20px;font-size:13px;color:#0f172a;{wrap}'>{items_html}</ul>"
+    body, text_lines = "", []
+    for ch in changes:
+        block_html, block_text = _receipt_block(ch, money, signed_money, esc)
+        body += block_html
+        text_lines += block_text
+
+    bridges = "".join(
+        _bridge_block(ch, money, signed_money, esc)
+        for ch in changes if ch.math and ch.old_value is not None and ch.new_value is not None
+    )
+    if bridges:
+        body += (
+            "<p style='margin:20px 0 0;padding-top:10px;border-top:1px solid #e2e8f0;font-size:12px;"
+            f"color:{_MUTED_TEXT};text-transform:uppercase;letter-spacing:.03em'>At a glance</p>{bridges}"
         )
-
-    receipt_html, receipt_text_lines = _receipt_block(receipt, money, signed_money, esc, wrap)
-
-    body = others_html + receipt_html
-    text_lines = others_text_lines + receipt_text_lines
     return section(title, body), f"\n{title.upper()}\n" + "\n".join(text_lines) + "\n"
 
 

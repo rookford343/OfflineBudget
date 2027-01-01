@@ -343,11 +343,6 @@ def test_a_derived_figure_points_at_its_parent(db_session, monkeypatch):
     assert parent.causes[0].parent_key == ""
     assert [c.text for c in child.causes] == [f"Same causes as {parent.label}"]
     assert child.causes[0].parent_key == "safety_margin"
-    html, text = generate_daily_summary(db_session, user, since_changes=[parent, child])
-    assert "Same causes as" not in html and "Same causes as" not in text
-    top = text[text.index(CHANGES_TITLE.upper()):].splitlines()[1]
-    assert child.label in top and parent.label in top
-    assert "Moved:" not in text[text.index(CHANGES_TITLE.upper()):]
 
 
 def test_more_than_five_items_are_capped(db_session, monkeypatch):
@@ -360,22 +355,6 @@ def test_more_than_five_items_are_capped(db_session, monkeypatch):
     assert "Example Shop Number 5" not in block
 
 
-def test_one_batch_moving_two_figures_is_listed_once(db_session, monkeypatch):
-    user = _moved_world(db_session, monkeypatch, pending=3)
-    _set_previous(db_session, user, "next_month_minimum", D("-16.00"))
-    changes = [c for c in _explained(db_session, user) if c.key in ("safety_margin_week", "next_month_minimum")]
-    assert len(changes) == 2
-    html, text = generate_daily_summary(db_session, user, since_changes=changes)
-    html, text = html[html.index(CHANGES_TITLE):], text[text.index(CHANGES_TITLE.upper()):]
-    for body in (html, text):
-        assert body.count("new pending Test Visa charges") == 1
-        for i in range(3):
-            assert body.count(f"Example Shop Number {i} ") == 1
-        assert all(c.label in body for c in changes)
-    top = text.splitlines()[1]
-    assert all(c.label in top for c in changes)
-
-
 def _cause(head="", text="a cause", rows=(), short=""):
     from backend.services.metric_diff import Cause
     return Cause(text=text, amount=None, head=head, items=tuple(n for n, _ in rows), rows=tuple(rows), short=short)
@@ -384,20 +363,6 @@ def _cause(head="", text="a cause", rows=(), short=""):
 def _chg(key, label, causes, delta="5.00"):
     from backend.services.metric_diff import EmailChange
     return EmailChange(key=key, label=label, delta=D(delta), causes=causes)
-
-
-def test_a_partial_reason_names_the_figures_it_moved(db_session, monkeypatch):
-    user, _ = _world(db_session, monkeypatch)
-    shared = _cause(head="Shared batch", rows=[("Item One", D("1.00"))])
-    only_b = _cause(text="Only B reason")
-    changes = [_chg("k1", "Figure A", [shared]), _chg("k2", "Figure B", [shared, only_b])]
-    html, text = generate_daily_summary(db_session, user, since_changes=changes)
-    tail = text[text.index(CHANGES_TITLE.upper()):]
-    assert tail.count("Moved:") == 1
-    assert "Moved: Figure A, Figure B" not in tail
-    assert tail.index("Only B reason") < tail.index("Moved: Figure B")
-    assert tail.index("Shared batch") < tail.index("Only B reason")
-    assert html.count("Moved: Figure B") == 1 and "Moved: Figure A" not in html
 
 
 def test_a_vague_inherited_cause_is_filtered_out(db_session, monkeypatch):
@@ -423,14 +388,6 @@ def test_a_grouped_head_cause_is_never_dropped_by_the_vague_filter(db_session, m
     html, text = html[html.index(CHANGES_TITLE):], text[text.index(CHANGES_TITLE.upper()):]
     assert "New pending charges" in html and "New pending charges" in text
     assert "Some Merchant" in html and "Some Merchant" in text
-
-
-def test_seven_distinct_reasons_are_capped(db_session, monkeypatch):
-    user, _ = _world(db_session, monkeypatch)
-    changes = [_chg("k1", "Figure A", [_cause(text=f"Reason number {i}") for i in range(8)])]
-    html, text = generate_daily_summary(db_session, user, since_changes=changes)
-    assert "and 2 more reasons" in html and "and 2 more reasons" in text
-    assert "Reason number 5" in text and "Reason number 6" not in text
 
 
 def test_a_merchant_name_is_escaped(db_session, monkeypatch):
@@ -499,64 +456,6 @@ def test_the_text_body_shows_a_capped_grouped_cause(db_session, monkeypatch):
         assert f"Item Number {i}" in tail
     assert "Item Number 5" not in tail
     assert "    and 3 more" in tail
-
-
-def _reason_count(text):
-    tail = text[text.index(CHANGES_TITLE.upper()):]
-    return sum(1 for ln in tail.splitlines() if ln.startswith("- "))
-
-
-def test_same_head_and_names_with_different_amounts_stay_two_reasons(db_session, monkeypatch):
-    user, _ = _world(db_session, monkeypatch)
-    one = _cause(head="Batch head", rows=[("Item One", D("1.00"))])
-    two = _cause(head="Batch head", rows=[("Item One", D("2.00"))])
-    changes = [_chg("k1", "Figure A", [one]), _chg("k2", "Figure B", [two])]
-    _, text = generate_daily_summary(db_session, user, since_changes=changes)
-    assert _reason_count(text) == 2
-    assert "Item One $1.00" in text and "Item One $2.00" in text
-
-
-def test_same_head_with_different_names_stays_two_reasons(db_session, monkeypatch):
-    user, _ = _world(db_session, monkeypatch)
-    one = _cause(head="Batch head", rows=[("Item One", D("1.00"))])
-    two = _cause(head="Batch head", rows=[("Item Two", D("1.00"))])
-    changes = [_chg("k1", "Figure A", [one]), _chg("k2", "Figure B", [two])]
-    _, text = generate_daily_summary(db_session, user, since_changes=changes)
-    assert _reason_count(text) == 2
-
-
-def test_line_causes_differing_only_by_amount_stay_separate(db_session, monkeypatch):
-    user, _ = _world(db_session, monkeypatch)
-    changes = [
-        _chg("k1", "Figure A", [_cause(text="Example bill changed by $5.00")]),
-        _chg("k2", "Figure B", [_cause(text="Example bill changed by $6.00")]),
-    ]
-    _, text = generate_daily_summary(db_session, user, since_changes=changes)
-    assert _reason_count(text) == 2
-
-
-def test_a_figure_label_in_the_moved_note_is_escaped(db_session, monkeypatch):
-    user, _ = _world(db_session, monkeypatch)
-    changes = [
-        _chg("k1", "Lab <b>X</b>", [_cause(text="Reason one"), _cause(text="Reason two")]),
-        _chg("k2", "Figure B", [_cause(text="Reason two")]),
-    ]
-    html, _ = generate_daily_summary(db_session, user, since_changes=changes)
-    assert "Moved: Lab &lt;b&gt;X&lt;/b&gt;" in html and "<b>X</b>" not in html
-
-
-def test_a_child_listed_before_its_parent_merges_into_the_parent(db_session, monkeypatch):
-    from backend.services.metric_diff import Cause
-    user, _ = _world(db_session, monkeypatch)
-    placeholder = Cause(text="Same causes as Parent Figure", amount=None, parent_key="parent")
-    child = _chg("child", "Child Figure", [placeholder])
-    parent = _chg("parent", "Parent Figure", [_cause(text="Reason one"), _cause(text="Reason two")])
-    html, text = generate_daily_summary(db_session, user, since_changes=[child, parent])
-    tail = text[text.index(CHANGES_TITLE.upper()):]
-    assert "Same causes as" not in html and "Same causes as" not in text
-    assert "Moved:" not in tail and "Moved:" not in html
-    assert _reason_count(text) == 2
-    assert "Child Figure" in tail.splitlines()[1]
 
 
 def _bump_old_receipt(db, user, key, amount):
@@ -673,27 +572,9 @@ def test_receipt_figure_gets_its_own_breakdown(db_session, monkeypatch):
     html, text = generate_daily_summary(db_session, user, since_changes=[receipt])
     block = html[html.index(CHANGES_TITLE):]
     assert "$1,234.56" in block and "$834.56" in block and "−$400.00" in block
-    assert "How the number moved" in block and "new pending Test Visa charge" in block
+    assert "Activity behind this" in block and "new pending Test Visa charge" in block
     tail = text[text.index(CHANGES_TITLE.upper()):]
-    assert "How the number moved" in tail and "$1,234.56" in tail and "$834.56" in tail
-
-
-def test_receipt_figure_is_excluded_from_the_shared_reasons_list(db_session, monkeypatch):
-    user, _ = _world(db_session, monkeypatch)
-    shared = _cause(text="Only normal reason")
-    other = _chg("k1", "Figure A", [shared])
-    receipt = _receipt_chg("safety_margin", "Safety Margin", [_cause(text="receipt-only reason")],
-                           [], old="100.00", new="50.00", delta="-50.00")
-    html, text = generate_daily_summary(db_session, user, since_changes=[other, receipt])
-    top_line = text[text.index(CHANGES_TITLE.upper()):].splitlines()[1]
-    assert "Safety Margin" not in top_line
-    # Landmark adjusted from the brief's "How the number moved" (this receipt's
-    # math is []  -- the sub-section is omitted per Step 3's spec, so that
-    # string never appears -- `.index` would raise). The receipt's own header
-    # is always printed regardless of math, and it reliably marks where the
-    # shared/others reasons list ends and this figure's own content begins.
-    shared_body = text[text.index(CHANGES_TITLE.upper()):text.index("Safety Margin:")]
-    assert "receipt-only reason" not in shared_body
+    assert "Change: −$400.00" in tail and "$1,234.56" in tail and "$834.56" in tail
 
 
 def test_receipt_only_change_still_renders_the_section(db_session, monkeypatch):
@@ -709,16 +590,16 @@ def test_no_receipt_section_when_safety_margin_did_not_move(db_session, monkeypa
     user, _ = _world(db_session, monkeypatch)
     other = _chg("k1", "Figure A", [_cause(text="a cause")])
     html, text = generate_daily_summary(db_session, user, since_changes=[other])
-    assert "How the number moved" not in html and "How the number moved" not in text
+    assert "At a glance" not in html and "Change:" not in text
 
 
-def test_receipt_causes_are_capped_like_the_shared_list(db_session, monkeypatch):
+def test_receipt_activity_is_capped_with_an_and_more_line(db_session, monkeypatch):
     user, _ = _world(db_session, monkeypatch)
     causes = [_cause(text=f"Reason number {i}") for i in range(8)]
     receipt = _receipt_chg("safety_margin", "Safety Margin", causes, [],
                            old="100.00", new="50.00", delta="-50.00")
     html, text = generate_daily_summary(db_session, user, since_changes=[receipt])
-    assert "and 3 more" in html and "and 3 more" in text
+    assert "and 2 more" in html and "and 2 more" in text
 
 
 def test_receipt_text_is_escaped(db_session, monkeypatch):
@@ -772,10 +653,10 @@ def test_receipt_math_line_shows_a_minus_sign_for_a_negative_value(db_session, m
     )
     html, text = generate_daily_summary(db_session, user, since_changes=[receipt])
     block = html[html.index(CHANGES_TITLE):]
-    assert "Checking balance: −$10.00 → $40.00" in block
-    assert "Checking balance: $10.00 → $40.00" not in block
+    assert "−$10.00 → $40.00" in block
+    assert "$10.00 → $40.00" not in block.replace("−$10.00 → $40.00", "")
     tail = text[text.index(CHANGES_TITLE.upper()):]
-    assert "Checking balance: −$10.00 → $40.00" in tail
+    assert "Checking balance: +$50.00 (−$10.00 → $40.00)" in tail
 
 
 def test_safety_margin_gets_the_full_receipt_end_to_end(db_session, monkeypatch):
@@ -788,8 +669,8 @@ def test_safety_margin_gets_the_full_receipt_end_to_end(db_session, monkeypatch)
     changes = _explained(db_session, user, keys=None, receipt_keys=SINCE_RECEIPT_KEYS)
     html, text = generate_daily_summary(db_session, user, since_changes=changes)
     block = html[html.index(CHANGES_TITLE):]
-    assert "How the number moved" in block and "Safety Margin" in block
-    assert "How the number moved" in text[text.index(CHANGES_TITLE.upper()):]
+    assert "At a glance" in block and "Safety Margin" in block and "Change" in block
+    assert "Change:" in text[text.index(CHANGES_TITLE.upper()):]
 
 
 def test_the_send_loop_gives_safety_margin_the_full_receipt(db_session, monkeypatch):
@@ -803,4 +684,116 @@ def test_the_send_loop_gives_safety_margin_the_full_receipt(db_session, monkeypa
         return (True, None)
 
     _run_send(db_session, monkeypatch, send)
-    assert "How the number moved" in bodies[0]
+    assert "At a glance" in bodies[0]
+
+
+# ── Receipts (section A) then bridge bars (section B) ────────────────────────
+
+def _section(db_session, user, changes):
+    html, text = generate_daily_summary(db_session, user, since_changes=changes)
+    return html[html.index(CHANGES_TITLE):], text[text.index(CHANGES_TITLE.upper()):]
+
+
+def _two_line_receipt(key="safety_margin", label="Safety Margin", old="1000.00", new="700.00"):
+    return _receipt_chg(
+        key, label, [_cause(text="Jan 15 — bill X changed by $5.00")],
+        [_math_line("New charges", "125.00", "0.00", parts=[("Shop One", "-125.00")]),
+         _math_line("Estimate", "175.00", "0.00")],
+        old=old, new=new, delta=str(D(new) - D(old)),
+    )
+
+
+def test_section_a_rows_and_change_row(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    receipt = _receipt_chg(
+        "safety_margin", "Safety Margin", [_cause(text="a cause")],
+        [_math_line("New charges", "125.00", "0.00", parts=[("Shop One", "-125.00")]),
+         _math_line("Estimate", "200.00", "0.00")],
+        old="1840.00", new="1515.00", delta="-325.00",
+    )
+    html, text = _section(db_session, user, [receipt])
+    a = html[:html.index("At a glance")]
+    assert "Safety Margin: $1,840.00 → $1,515.00 (−$325.00)" in a
+    assert "New charges" in a and "Estimate" in a and "Shop One −$125.00" in a
+    assert "#b42318" in a  # down change is red
+    assert "<td style='padding:3px 0;font-size:13px;vertical-align:top;border-top:1px solid #e2e8f0;font-weight:600;color:#0f172a'>Change</td>" in a
+    assert a.count("−$325.00") >= 2  # header + Change row
+    assert "  Change: −$325.00" in text
+    assert "  New charges: −$125.00 (" in text
+
+
+def test_activity_behind_this_listed(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    one = _two_line_receipt()
+    two = _receipt_chg("checking_balance", "Checking", [_cause(text="Only checking cause")], [],
+                       old="50.00", new="40.00", delta="-10.00")
+    html, text = _section(db_session, user, [one, two])
+    assert html.count("Activity behind this") == 2
+    assert html.index("bill X changed") < html.index("Only checking cause")
+    assert text.count("Activity behind this") == 2
+    # no math: header + activity only, no Change row for it
+    tail = html[html.index("Checking: $50.00"):html.index("At a glance")]
+    assert "Change</td>" not in tail and "Only checking cause" in tail
+
+
+def test_section_b_after_a_and_skips_figures_without_math(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    one = _two_line_receipt()
+    two = _receipt_chg("checking_balance", "Checking", [_cause(text="c")], [],
+                       old="50.00", new="40.00", delta="-10.00")
+    html, _ = _section(db_session, user, [one, two])
+    glance = html.index("At a glance")
+    assert html.rindex("Activity behind this") < glance
+    b = html[glance:]
+    assert "Safety Margin" in b and "Checking" not in b
+    assert "Last email" in b and "<b>Now</b>" in b
+    assert html.count("At a glance") == 1
+    no_math, _ = _section(db_session, user, [two])
+    assert "At a glance" not in no_math
+
+
+def test_bridge_widths_in_range_and_zero_scale_safe(db_session, monkeypatch):
+    import re
+    user, _ = _world(db_session, monkeypatch)
+    zero = _receipt_chg("a", "Zeroes", [], [_math_line("Nothing", "0.00", "0.00")],
+                        old="0.00", new="0.00", delta="0.00")
+    neg = _receipt_chg("b", "Negative", [], [_math_line("Dip", "50.00", "-250.00")],
+                       old="100.00", new="-200.00", delta="-300.00")
+    html, _ = _section(db_session, user, [zero, neg, _two_line_receipt()])
+    b = html[html.index("At a glance"):]
+    rows = re.findall(r"<table[^>]*><tr>((?:<td[^>]*>&nbsp;</td>){3})</tr></table>", b)
+    assert rows
+    for row in rows:
+        widths = [float(w) for w in re.findall(r"width:([\d.]+)%", row)]
+        if len(widths) == 3:
+            assert all(0 <= w <= 100 for w in widths)
+            assert abs(sum(widths) - 100) < 0.05
+    assert "width:2px" in b  # the $0 line is a 2px neutral marker
+    assert "nan" not in b.lower() and "inf" not in b.lower()
+
+
+def test_text_version_has_no_bars(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    _, text = _section(db_session, user, [_two_line_receipt()])
+    assert "At a glance" not in text and "Last email" not in text and "<" not in text
+    assert text.splitlines()[2].startswith("  ")  # indented under the header
+
+
+def test_negative_value_keeps_minus(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    receipt = _receipt_chg("safety_margin", "Safety Margin", [], [_math_line("Dip", "50.00", "-250.00")],
+                           old="100.00", new="-200.00", delta="-300.00")
+    html, text = _section(db_session, user, [receipt])
+    assert "$100.00 → −$200.00 (−$300.00)" in html and "−$200.00" in html[html.index("At a glance"):]
+    assert "$100.00 → −$200.00 (−$300.00)" in text
+
+
+def test_html_escapes_labels(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    receipt = _receipt_chg("safety_margin", "Fig <i>X</i>", [], [_math_line("Line <u>Y</u>", "0.00", "5.00",
+                           parts=[("Part <s>Z</s>", "5.00")])], old="1.00", new="6.00", delta="5.00")
+    html, _ = _section(db_session, user, [receipt])
+    for raw in ("<i>X</i>", "<u>Y</u>", "<s>Z</s>"):
+        assert raw not in html
+    assert "Fig &lt;i&gt;X&lt;/i&gt;" in html and "Line &lt;u&gt;Y&lt;/u&gt;" in html
+    assert "Part &lt;s&gt;Z&lt;/s&gt;" in html
