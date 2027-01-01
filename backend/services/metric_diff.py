@@ -776,15 +776,17 @@ FORMAT_CHANGED = (
 
 
 def _format_changed(old_source: models.MetricReading, new_explain: schemas.Explanation) -> bool:
-    """True when the stored and live explanations share no row label at all
-    (e.g. a single row replaced by a ladder): a diff would only list every row
-    as added or removed, so the email says the format changed instead."""
+    """True when rows were swapped rather than moved: every receipt line of the
+    diff is one-sided (added or removed) and there are at least two of them
+    (e.g. a single low-point row replaced by a ladder, with the card-bill rows
+    below it unchanged). A diff of that kind would only list every row as added
+    or removed, so the email says the format changed instead. One added row, or
+    any line whose amount merely moved, is an ordinary change."""
     try:
-        old_labels = {label for label, _ in _rows(schemas.Explanation.model_validate_json(old_source.explain_json))}
+        lines = math_lines(schemas.Explanation.model_validate_json(old_source.explain_json), new_explain)
     except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
         return False
-    new_labels = {label for label, _ in _rows(new_explain)}
-    return bool(old_labels) and bool(new_labels) and old_labels.isdisjoint(new_labels)
+    return len(lines) >= 2 and all(m.old is None or m.new is None for m in lines)
 
 
 def _receipt_math(

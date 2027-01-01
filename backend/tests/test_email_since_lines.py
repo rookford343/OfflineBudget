@@ -1082,3 +1082,31 @@ def test_a_calculation_change_is_one_short_cause_in_the_email_only(db_session, m
     texts = [c.text for c in change.causes]
     assert f"Calculation updated (v{CALC_VERSION - 2} → v{CALC_VERSION})" in texts
     assert not any(t.startswith("calculation changed") for t in texts)
+
+
+def _explain_of(*rows):
+    body = [schemas.ExplainRow(op=op, label=label, amount=D(amount)) for op, label, amount in rows]
+    return schemas.Explanation(title="Safety Margin", result=D("0"), rows=body)
+
+
+def _stored(explanation):
+    row = models.MetricReading(metric_key="k", label="K", value=D("0"), explain_json=explanation.model_dump_json())
+    return row
+
+
+def test_swapped_rows_with_shared_unchanged_rows_count_as_a_format_change():
+    from backend.services.metric_diff import _format_changed
+    tail = [("subtract", "This month's card bills", "50"), ("add", "Card bills already charged", "10")]
+    old = _explain_of(("start", "Lowest point through Feb 25", "1000"), *tail)
+    new = _explain_of(("start", "Bank balance", "900"), ("add", "Money in", "200"),
+                      ("subtract", "Bills", "100"), *tail)
+    assert _format_changed(_stored(old), new)
+
+
+def test_one_added_row_plus_a_moved_row_is_an_ordinary_change():
+    from backend.services.metric_diff import _format_changed
+    old = _explain_of(("start", "Bank balance", "900"), ("subtract", "Bills", "100"))
+    new = _explain_of(("start", "Bank balance", "900"), ("subtract", "Bills", "150"), ("add", "Money in", "200"))
+    assert not _format_changed(_stored(old), new)
+    lone = _explain_of(("start", "Bank balance", "900"), ("subtract", "Bills", "100"), ("add", "Money in", "200"))
+    assert not _format_changed(_stored(old), lone)
