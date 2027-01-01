@@ -1,5 +1,6 @@
 import calendar
 import html as html_lib
+import logging
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from sqlalchemy import func
@@ -99,6 +100,8 @@ def _lowest_balance_rows(snap) -> list[tuple[str, Decimal, date]]:
     return rows
 
 
+logger = logging.getLogger(__name__)
+
 # The headline keys that have a place in the email, for `since_lines`.
 SINCE_SPENDABLE = "spendable_week"
 SINCE_MARGIN = "safety_margin"
@@ -108,8 +111,8 @@ SINCE_CHECKING = "checking_balance"
 SINCE_KEYS = (SINCE_SPENDABLE, SINCE_MARGIN, SINCE_NEXT_MONTH, SINCE_QUARTER, SINCE_CHECKING)
 
 # Keys that get the full itemized receipt (old/new value + math lines) in the
-# "What changed" section below, instead of being folded into its shared
-# top-line + reasons list -- see explain_since_last_email's receipt_keys.
+# "What changed" section below (a receipt, then bridge bars) -- see
+# explain_since_last_email's receipt_keys.
 SINCE_RECEIPT_KEYS = frozenset(SINCE_KEYS)
 
 
@@ -872,8 +875,7 @@ CHANGES_MAX_REASONS = 6
 
 def _cause_item(c, esc, money) -> tuple[str, list[str]]:
     """One cause's own markup: its grouped `head` with up to CHANGES_MAX_ITEMS
-    `rows` (then an "and N more" line), or its plain `text` -- the rendering
-    a reason gets in the shared top-line list, reused verbatim for a receipt
+    `rows` (then an "and N more" line), or its plain `text` -- one entry of a
     figure's "Activity behind this" list (see `_receipt_block`)."""
     rows = [(n, "" if a is None else money(a)) for n, a in c.rows] if c.head else []
     kept, hidden = rows[:CHANGES_MAX_ITEMS], max(len(rows) - CHANGES_MAX_ITEMS, 0)
@@ -983,23 +985,28 @@ def _receipt_block(ch, money, signed_money, esc) -> tuple[str, list[str]]:
     text_lines = [header]
 
     if ch.math:
+        from backend.services.metric_diff import ADJUST_LABEL
+        adjust_labels = frozenset(ADJUST_LABEL.values())
         cell = "padding:3px 0;font-size:13px;vertical-align:top"
         rows_html = ""
         for m in ch.math:
             change = _line_change(m)
             text_color, _ = _change_colors(change)
-            detail = _math_figures(m.old, m.new, money, signed_money)
+            # The "share" rows that close a derived figure's math have no real before/after.
+            detail = "" if m.label in adjust_labels else _math_figures(m.old, m.new, money, signed_money)
             parts_html = "".join(
                 f"<div style='color:{_MUTED_TEXT};font-size:12px'>{esc(p.label)} {signed_money(p.delta)}</div>"
                 for p in m.parts
             )
+            detail_html = f"<div style='color:{_MUTED_TEXT};font-size:12px'>{esc(detail)}</div>" if detail else ""
             rows_html += (
                 f"<tr><td style='{cell};color:#0f172a;{_WRAP}'>{esc(m.label)}"
-                f"<div style='color:{_MUTED_TEXT};font-size:12px'>{esc(detail)}</div>{parts_html}</td>"
+                f"{detail_html}{parts_html}</td>"
                 f"<td style='{cell};text-align:right;white-space:nowrap;padding-left:12px;color:{text_color}'>"
                 f"{_flat_money(change, money, signed_money)}</td></tr>"
             )
-            text_lines.append(f"  {m.label}: {_flat_money(change, money, signed_money)} ({detail})")
+            text_lines.append(
+                f"  {m.label}: {_flat_money(change, money, signed_money)}" + (f" ({detail})" if detail else ""))
             text_lines += [f"    {p.label} {signed_money(p.delta)}" for p in m.parts]
         total_color, _ = _change_colors(ch.delta)
         rows_html += (
@@ -1102,15 +1109,23 @@ def _changes_section(changes: list | None, section) -> tuple[str, str]:
     title = "What changed since last email"
 
     body, text_lines = "", []
+    bridges = ""
     for ch in changes:
-        block_html, block_text = _receipt_block(ch, money, signed_money, esc)
+        try:
+            block_html, block_text = _receipt_block(ch, money, signed_money, esc)
+            bridge_html = (
+                _bridge_block(ch, money, signed_money, esc)
+                if ch.math and ch.old_value is not None and ch.new_value is not None else ""
+            )
+        except Exception:  # noqa: BLE001 -- one figure's rendering failure must not drop the section
+            logger.exception("What changed: skipping %s (render failed)", getattr(ch, "key", "?"))
+            continue
         body += block_html
         text_lines += block_text
+        bridges += bridge_html
 
-    bridges = "".join(
-        _bridge_block(ch, money, signed_money, esc)
-        for ch in changes if ch.math and ch.old_value is not None and ch.new_value is not None
-    )
+    if not body:
+        return "", ""
     if bridges:
         body += (
             "<p style='margin:20px 0 0;padding-top:10px;border-top:1px solid #e2e8f0;font-size:12px;"

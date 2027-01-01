@@ -858,3 +858,50 @@ def test_html_escapes_labels(db_session, monkeypatch):
         assert raw not in html
     assert "Fig &lt;i&gt;X&lt;/i&gt;" in html and "Line &lt;u&gt;Y&lt;/u&gt;" in html
     assert "Part &lt;s&gt;Z&lt;/s&gt;" in html
+
+
+def test_one_figure_failing_to_render_leaves_the_others(db_session, monkeypatch):
+    from backend.services import summary_generator as sg
+    user, _ = _world(db_session, monkeypatch)
+    good = _two_line_receipt()
+    bad = _receipt_chg("checking_balance", "Broken Figure", [_cause(text="x")],
+                       [_math_line("Line", "0.00", "5.00")], old="1.00", new="6.00", delta="5.00")
+    real = sg._receipt_block
+
+    def flaky(ch, *a, **kw):
+        if ch.label == "Broken Figure":
+            raise RuntimeError("render broke")
+        return real(ch, *a, **kw)
+
+    monkeypatch.setattr(sg, "_receipt_block", flaky)
+    html, text = _section(db_session, user, [bad, good])
+    assert "Safety Margin" in html and "At a glance" in html and "Broken Figure" not in html
+    assert "Broken Figure" not in text and "Safety Margin" in text
+
+
+def test_every_figure_failing_drops_the_section_not_the_email(db_session, monkeypatch):
+    from backend.services import summary_generator as sg
+
+    def boom(*a, **kw):
+        raise RuntimeError("render broke")
+
+    monkeypatch.setattr(sg, "_bridge_block", boom)
+    user, _ = _world(db_session, monkeypatch)
+    html, text = generate_daily_summary(db_session, user, since_changes=[_two_line_receipt()])
+    assert CHANGES_TITLE not in html and CHANGES_TITLE.upper() not in text
+    assert "Sent by OfflineBudget" in html
+
+
+def test_the_share_row_has_no_old_to_new_detail(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    receipt = _receipt_chg(
+        "spendable_week", "Spendable", [],
+        [_math_line("Bills", "10.00", "15.00"), _math_line("This week's share", "0.00", "-8.00")],
+        old="100.00", new="97.00", delta="-3.00",
+    )
+    html, text = _section(db_session, user, [receipt])
+    assert "Bills" in text and "$10.00 → $15.00" in text
+    share = text[text.index("This week's share"):].splitlines()[0]
+    assert share.strip() == "This week's share: −$8.00"
+    a = html[:html.index("At a glance")]
+    assert "$0.00 → −$8.00" not in a and "$0.00 → $-8.00" not in a

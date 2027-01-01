@@ -726,6 +726,11 @@ def _close_math(
     if derived and key in ADJUST_LABEL and abs(remainder) >= CENT:
         lines = (*lines, schemas.HistoryMathLine(
             label=ADJUST_LABEL[key], old=Decimal(0), new=remainder, parts=[]))
+    remainder = delta - total(lines)
+    if lines and 0 < abs(remainder) < CENT:
+        # Sub-cent rounding dust: fold it into the last line so the receipt is kept.
+        last = lines[-1]
+        lines = (*lines[:-1], last.model_copy(update={"new": (last.new or Decimal(0)) + remainder}))
     return lines if total(lines) == delta else ()
 
 

@@ -108,3 +108,14 @@ def test_an_unreadable_parent_reading_empties_only_that_figures_math(db_session,
     for key in before:
         if key != "spendable_week":
             assert after[key] == before[key], key
+
+
+def test_sub_cent_remainder_is_folded_into_the_last_line():
+    lines = (
+        schemas.HistoryMathLine(label="A", old=D("10.00"), new=D("10.00"), parts=[]),
+        schemas.HistoryMathLine(label="B", old=D("100.000"), new=D("49.996"), parts=[]),
+    )  # lines sum to -50.004; the delta is -50.00
+    out = metric_diff._close_math(lines, "checking_balance", D("-50.00"), derived=False)
+    assert out
+    assert sum(((m.new or D(0)) - (m.old or D(0)) for m in out), D(0)) == D("-50.00")
+    assert out[0] == lines[0]
