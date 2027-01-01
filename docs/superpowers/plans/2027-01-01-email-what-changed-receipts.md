@@ -39,3 +39,14 @@
 - Text version: A only, indented.
 - [ ] Failing tests: `test_section_a_rows_and_change_row`, `test_activity_behind_this_listed`, `test_section_b_after_a_and_skips_figures_without_math`, `test_bridge_widths_in_range_and_zero_scale_safe`, `test_text_version_has_no_bars`, `test_negative_value_keeps_minus`, `test_html_escapes_labels`.
 - [ ] Implement; gates; commit `feat(email): what-changed receipts followed by bridge bars`.
+
+---
+
+### Task 3: Fold matching figures, signed activity (added 2027-01-01 after real-data preview)
+Dan: "Do both and for the Activity behind this, I want to see + or - for the values." Real data showed three figures moving by the same amount with identical one-line receipts and identical activity lists.
+**Files:** `backend/services/summary_generator.py` (`_changes_section`, `_activity`/`_cause_item` rendering), possibly `backend/services/metric_diff.py` (row signs), tests.
+- **Fold:** figures with equal `delta` AND identical causes (same text/head/rows) fold into one receipt. Header: each figure on its own line `label: old → new`, then one shared `(signed delta)` line ("each +$X"); receipt rows from the first figure's math (identical labels only; if math labels differ, still fold but show the first's rows with a muted note "Same change for: <other labels>"); one "Activity behind this". Section B: one chart per fold group, using the first figure's old/new, titled with all labels. Text version mirrors this.
+- **Signed activity:** every activity amount shows a sign: **+ money in** (deposits, transfers in, refunds/credits), **− money out** (charges, bills, transfers out), using `metric_diff.signed_money`. Determine each source's stored sign convention (checking transactions vs card transactions vs pending) and normalize at the row level so the rendered sign always means in/out. Line causes that already carry a signed change keep theirs.
+- **Drop self-echo:** an activity line cause whose label matches one of that receipt's math line labels (e.g. "Lowest point through Feb 25 +$X") is omitted from activity.
+- [ ] Failing tests: `test_identical_figures_fold_into_one_receipt`, `test_different_deltas_do_not_fold`, `test_folded_group_one_bridge_chart`, `test_activity_deposit_shows_plus_and_charge_shows_minus` (checking deposit, checking charge, card charge, card refund), `test_activity_omits_line_cause_echoing_receipt_row`, text-version fold test.
+- [ ] Implement; gates; commit `feat(email): fold matching figures and sign activity amounts`.
