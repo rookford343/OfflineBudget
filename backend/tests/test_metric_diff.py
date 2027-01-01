@@ -665,3 +665,28 @@ def test_headline_counts_causes_not_items():
 
 def test_headline_fallback():
     assert headline([]) == "Inputs changed"
+
+
+def test_source_causes_record_which_way_stored_amounts_point(db_session):
+    # Checking rows store money in as positive; card rows store a charge as positive.
+    # `Cause.flow` is the multiplier that turns a stored amount into money in (+) / out (-).
+    user, chk, visa, _mc = _world(db_session)
+    posted = models.CreditCardTransaction(
+        card_id=visa.id, user_id=user.id, date=date(2026, 11, 2), amount=D("42.00"),
+        merchant="Example Cafe", created_at=BETWEEN,
+    )
+    db_session.add(posted)
+    db_session.commit()
+    cpend = {"account_id": chk.id, "account": "Example Checking", "external_id": "c1",
+             "description": "Payroll", "amount": "500.00"}
+    prev, cur = _pair(
+        db_session, user, "checking_balance",
+        cur_kw={"sources": _sources(checking_pending=[cpend])},
+    )
+    checking = _causes(db_session, user, "checking_balance", prev, cur)
+    assert [c.flow for c in checking] == [1]
+    prev, cur = _pair(
+        db_session, user, "left_to_spend",
+        cur_kw={"sources": _sources(max_card_txn=posted.id)},
+    )
+    assert [c.flow for c in _causes(db_session, user, "left_to_spend", prev, cur)] == [-1]

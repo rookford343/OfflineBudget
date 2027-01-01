@@ -905,3 +905,126 @@ def test_the_share_row_has_no_old_to_new_detail(db_session, monkeypatch):
     assert share.strip() == "This week's share: −$8.00"
     a = html[:html.index("At a glance")]
     assert "$0.00 → −$8.00" not in a and "$0.00 → $-8.00" not in a
+
+
+# ── Task 3: folded figures and signed activity ───────────────────────────────
+
+def _fold_pair(causes=None, **over):
+    causes = causes if causes is not None else [_cause(text="shared reason")]
+    lines = [_math_line("Lowest point", "900.00", "1100.00")]
+    a = _receipt_chg("safety_margin", "Safety Margin", causes, lines, old="1000.00", new="1200.00", delta="200.00")
+    b = _receipt_chg("lowest_next_month", "Lowest next month", causes, lines, old="800.00", new="1000.00", delta="200.00")
+    return a, b
+
+
+def test_identical_figures_fold_into_one_receipt(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    a, b = _fold_pair()
+    html, text = _section(db_session, user, [a, b])
+    assert html.count("Activity behind this") == 1 and text.count("Activity behind this") == 1
+    assert html.count("Change</td>") == 1
+    assert "Safety Margin: $1,000.00 → $1,200.00" in html and "Lowest next month: $800.00 → $1,000.00" in html
+    assert "each +$200.00" in html and "each +$200.00" in text
+    assert "Safety Margin: $1,000.00 → $1,200.00 (" not in html  # no per-figure delta when folded
+
+
+def test_different_deltas_do_not_fold(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    a, _b = _fold_pair()
+    c = _receipt_chg("lowest_next_month", "Lowest next month", a.causes,
+                     [_math_line("Lowest point", "900.00", "1150.00")], old="800.00", new="1050.00", delta="250.00")
+    html, text = _section(db_session, user, [a, c])
+    assert html.count("Activity behind this") == 2 and "each " not in html
+    # same delta but different causes does not fold either
+    d = _receipt_chg("lowest_next_month", "Lowest next month", [_cause(text="another reason")],
+                     a.math, old="800.00", new="1000.00", delta="200.00")
+    html, _ = _section(db_session, user, [a, d])
+    assert html.count("Activity behind this") == 2 and "each " not in html
+
+
+def test_folded_group_one_bridge_chart(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    a, b = _fold_pair()
+    html, _ = _section(db_session, user, [a, b])
+    glance = html[html.index("At a glance"):]
+    assert glance.count("Last email") == 1
+    assert "Safety Margin" in glance and "Lowest next month" in glance
+    assert "$1,000.00" in glance and "$800.00" not in glance  # the first figure's numbers
+
+
+def test_fold_with_different_math_labels_notes_the_others(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    a, b = _fold_pair()
+    b2 = _receipt_chg(b.key, b.label, b.causes, [_math_line("Other line", "0.00", "200.00")],
+                      old="800.00", new="1000.00", delta="200.00")
+    html, text = _section(db_session, user, [a, b2])
+    assert html.count("Activity behind this") == 1
+    assert "Lowest point" in html and "Other line" not in html
+    assert "Same change for: Lowest next month" in html and "Same change for: Lowest next month" in text
+
+
+def test_fold_text_version_has_no_bars_and_lists_each_figure(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    a, b = _fold_pair()
+    _html, text = _section(db_session, user, [a, b])
+    assert "At a glance" not in text
+    assert "Safety Margin: $1,000.00 → $1,200.00" in text and "Lowest next month: $800.00 → $1,000.00" in text
+    assert text.count("  Change: +$200.00") == 1
+
+
+def test_a_fold_group_failing_falls_back_to_each_figure_alone(db_session, monkeypatch):
+    from backend.services import summary_generator as sg
+    user, _ = _world(db_session, monkeypatch)
+    a, b = _fold_pair()
+    real = sg._receipt_block
+
+    def flaky(ch, *args, group=None, **kw):
+        if group and len(group) > 1:
+            raise RuntimeError("fold broke")
+        return real(ch, *args, group=group, **kw)
+
+    monkeypatch.setattr(sg, "_receipt_block", flaky)
+    html, _ = _section(db_session, user, [a, b])
+    assert "Safety Margin" in html and "Lowest next month" in html and "each " not in html
+
+
+def _flow_cause(head, rows, flow):
+    from backend.services.metric_diff import Cause
+    return Cause(text=f"{head}: x", amount=None, head=head, items=tuple(n for n, _ in rows),
+                 rows=tuple((n, D(a)) for n, a in rows), flow=flow)
+
+
+def test_activity_deposit_shows_plus_and_charge_shows_minus(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    causes = [
+        # checking: stored positive = money in, negative = money out
+        _flow_cause("pending Main Checking charges dropped", [("Payroll", "500.00"), ("Rent", "-300.00")], 1),
+        # card: stored positive = charge (out), negative = refund (in)
+        _flow_cause("new Sapphire transactions", [("Coffee", "4.50"), ("Returned Shoes", "-60.00")], -1),
+    ]
+    r = _receipt_chg("safety_margin", "Safety Margin", causes, [], old="100.00", new="50.00", delta="-50.00")
+    html, text = _section(db_session, user, [r])
+    for body in (html, text):
+        assert "Payroll +$500.00" in body and "Rent −$300.00" in body
+        assert "Coffee −$4.50" in body and "Returned Shoes +$60.00" in body
+
+
+def test_activity_rows_without_a_flow_stay_unsigned(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    r = _receipt_chg("safety_margin", "Safety Margin",
+                     [_cause(head="a head", rows=[("Thing", D("5.00"))])], [], old="100.00", new="50.00", delta="-50.00")
+    html, _ = _section(db_session, user, [r])
+    assert "Thing $5.00" in html
+
+
+def test_activity_omits_line_cause_echoing_receipt_row(db_session, monkeypatch):
+    user, _ = _world(db_session, monkeypatch)
+    echo = _cause(text="Lowest point through Feb 25 +$200.00", short="Lowest point through Feb 25 changed")
+    keep = _cause(text="Unrelated bill changed +$5.00", short="Unrelated bill changed")
+    r = _receipt_chg("safety_margin", "Safety Margin", [echo, keep],
+                     [_math_line("Lowest point through Feb 25", "900.00", "1100.00")],
+                     old="1000.00", new="1200.00", delta="200.00")
+    html, text = _section(db_session, user, [r])
+    act = html[html.index("Activity behind this"):]
+    assert "Lowest point through Feb 25 +$200.00" not in act and "Unrelated bill changed" in act
+    assert "Unrelated bill changed" in text

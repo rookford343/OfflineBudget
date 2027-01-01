@@ -873,11 +873,17 @@ CHANGES_MAX_ITEMS = 5
 CHANGES_MAX_REASONS = 6
 
 
-def _cause_item(c, esc, money) -> tuple[str, list[str]]:
+def _cause_item(c, esc, money, signed_money=None) -> tuple[str, list[str]]:
     """One cause's own markup: its grouped `head` with up to CHANGES_MAX_ITEMS
     `rows` (then an "and N more" line), or its plain `text` -- one entry of a
     figure's "Activity behind this" list (see `_receipt_block`)."""
-    rows = [(n, "" if a is None else money(a)) for n, a in c.rows] if c.head else []
+    def shown(a) -> str:
+        if a is None:
+            return ""
+        # `flow` turns the stored amount into money in (+) / out (-); unknown stays unsigned.
+        return signed_money(c.flow * a) if c.flow and signed_money else money(a)
+
+    rows = [(n, shown(a)) for n, a in c.rows] if c.head else []
     kept, hidden = rows[:CHANGES_MAX_ITEMS], max(len(rows) - CHANGES_MAX_ITEMS, 0)
     sub = "".join(
         f"<li style='margin:1px 0'>{esc(n)}{(' ' + esc(a)) if a else ''}</li>" for n, a in kept
@@ -941,19 +947,29 @@ def _change_colors(amount: Decimal) -> tuple[str, str]:
     return (_UP_TEXT, _UP_BAR) if amount > 0 else (_DOWN_TEXT, _DOWN_BAR)
 
 
-def _activity(ch, esc, money) -> tuple[str, list[str]]:
+def _activity_causes(ch) -> list:
+    """The causes a figure's "Activity behind this" list shows. Never a "Same
+    causes as ..." placeholder (it points at another figure's list), a line cause
+    that is purely its own short form, or a line cause that just repeats one of
+    this receipt's own math rows ("<row label> +$X")."""
+    labels = [m.label for m in ch.math]
+    return [
+        c for c in ch.causes
+        if not c.parent_key and (c.head or c.text != c.short)
+        and not (not c.head and any(c.text.startswith(f"{label} ") for label in labels))
+    ]
+
+
+def _activity(ch, esc, money, signed_money=None) -> tuple[str, list[str]]:
     """One figure's "Activity behind this" list: (html, text lines) -- its own
-    causes via `_cause_item`, capped at CHANGES_MAX_REASONS then "and N more".
-    A line cause that is purely its own short form (no amount) is dropped."""
-    # Never a "Same causes as ..." placeholder (it points at another figure's list), nor a
-    # line cause that is purely its own short form.
-    causes = [c for c in ch.causes if not c.parent_key and (c.head or c.text != c.short)]
+    causes via `_cause_item`, capped at CHANGES_MAX_REASONS then "and N more"."""
+    causes = _activity_causes(ch)
     if not causes:
         return "", []
     shown, extra = causes[:CHANGES_MAX_REASONS], max(len(causes) - CHANGES_MAX_REASONS, 0)
     items_html, lines = "", []
     for c in shown:
-        item_html, item_lines = _cause_item(c, esc, money)
+        item_html, item_lines = _cause_item(c, esc, money, signed_money)
         items_html += f"<li style='margin:4px 0'>{item_html}</li>"
         lines.append(f"- {item_lines[0]}")
         lines += item_lines[1:]
@@ -971,18 +987,41 @@ def _activity(ch, esc, money) -> tuple[str, list[str]]:
 _WRAP = "white-space:normal;word-break:break-word;overflow-wrap:break-word"
 
 
-def _receipt_block(ch, money, signed_money, esc) -> tuple[str, list[str]]:
-    """Section A for one figure: header (old -> new, signed delta), a table of
+def _old_new(ch, money) -> str | None:
+    if ch.old_value is None or ch.new_value is None:
+        return None
+    return f"{ch.label}: {_value_money(ch.old_value, money)} → {_value_money(ch.new_value, money)}"
+
+
+def _receipt_block(ch, money, signed_money, esc, group=None) -> tuple[str, list[str]]:
+    """Section A for one figure, or for a fold group (`group`: figures that moved
+    by the same amount for the same reasons, `ch` being the one whose math
+    is shown): header (old -> new, signed delta), a table of
     its math lines (label + colored signed change, muted old -> new and parts)
     closing on a bold "Change" row, then its own "Activity behind this" list.
-    No math: header and activity only."""
-    if ch.old_value is not None and ch.new_value is not None:
-        header = (f"{ch.label}: {_value_money(ch.old_value, money)} → "
-                  f"{_value_money(ch.new_value, money)} ({_flat_money(ch.delta, money, signed_money)})")
+    No math: header and activity only. A group lists each figure's old -> new on
+    its own line, then one shared "each +$X" line."""
+    group = group or [ch]
+    if len(group) == 1:
+        if ch.old_value is not None and ch.new_value is not None:
+            header_lines = [f"{_old_new(ch, money)} ({_flat_money(ch.delta, money, signed_money)})"]
+        else:
+            header_lines = [f"{ch.label}: {signed_money(ch.delta)}"]
     else:
-        header = f"{ch.label}: {signed_money(ch.delta)}"
-    html = f"<p style='margin:14px 0 4px;font-size:14px;color:#0f172a;{_WRAP}'><b>{esc(header)}</b></p>"
-    text_lines = [header]
+        header_lines = [_old_new(g, money) or g.label for g in group]
+        header_lines.append(f"each {_flat_money(ch.delta, money, signed_money)}")
+    html = "".join(
+        f"<p style='margin:{14 if i == 0 else 0}px 0 {4 if i == len(header_lines) - 1 else 0}px;"
+        f"font-size:14px;color:#0f172a;{_WRAP}'><b>{esc(line)}</b></p>"
+        for i, line in enumerate(header_lines)
+    )
+    text_lines = list(header_lines)
+    labels = [m.label for m in ch.math]
+    differing = [g.label for g in group if g is not ch and [m.label for m in g.math] != labels]
+    if differing and ch.math:
+        note = f"Same change for: {', '.join(differing)}"
+        html += f"<p style='margin:0 0 4px;font-size:12px;color:{_MUTED_TEXT};{_WRAP}'>{esc(note)}</p>"
+        text_lines.append(f"  {note}")
 
     if ch.math:
         from backend.services.metric_diff import ADJUST_LABEL
@@ -1020,7 +1059,7 @@ def _receipt_block(ch, money, signed_money, esc) -> tuple[str, list[str]]:
             f"style='width:100%;border-collapse:collapse'>{rows_html}</table>"
         )
 
-    act_html, act_lines = _activity(ch, esc, money)
+    act_html, act_lines = _activity(ch, esc, money, signed_money)
     html += act_html
     text_lines += [f"  {ln}" for ln in act_lines]
     return html, text_lines
@@ -1057,7 +1096,7 @@ def _bar_row(label_html: str, left: float, width: float, color: str, marker: boo
     )
 
 
-def _bridge_block(ch, money, signed_money, esc) -> str:
+def _bridge_block(ch, money, signed_money, esc, group=None) -> str:
     """Section B for one figure with math: "Last email", each line as a bar
     spanning its running total before -> after, then "Now". The axis runs from
     min(0, lowest total) to max(0, highest total), so a negative figure keeps
@@ -1091,16 +1130,31 @@ def _bridge_block(ch, money, signed_money, esc) -> str:
         )
     rows += anchor("Now", ch.new_value, _NOW_BAR, True)
     return (
-        f"<p style='margin:12px 0 4px;font-size:13px;color:#0f172a;{_WRAP}'><b>{esc(ch.label)}</b></p>"
+        f"<p style='margin:12px 0 4px;font-size:13px;color:#0f172a;{_WRAP}'><b>{esc(' · '.join(g.label for g in group or [ch]))}</b></p>"
         "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
         f"style='width:100%;border-collapse:collapse'>{rows}</table>"
     )
 
 
+def _fold_groups(changes: list) -> list[list]:
+    """Figures that moved by the same amount for the same reasons share one
+    receipt: groups in first-appearance order. A figure whose own signature
+    can't be computed stays alone."""
+    groups: dict = {}
+    for n, ch in enumerate(changes):
+        try:
+            key = (ch.delta, tuple(_activity_causes(ch)))
+            hash(key)
+        except Exception:  # noqa: BLE001 -- never fold what we can't compare
+            key = ("alone", n)
+        groups.setdefault(key, []).append(ch)
+    return list(groups.values())
+
+
 def _changes_section(changes: list | None, section) -> tuple[str, str]:
     """The closing "What changed since last email" section: (html, text), both
-    empty when nothing moved. Section A: one receipt per moved figure
-    (`_receipt_block`). Then, HTML only, section B "At a glance": a bridge-bar
+    empty when nothing moved. Section A: one receipt per moved figure, or per
+    group of figures with the same change and causes (`_receipt_block`). Then, HTML only, section B "At a glance": a bridge-bar
     chart for each figure that has math. Text carries section A alone."""
     if not changes:
         return "", ""
@@ -1110,19 +1164,28 @@ def _changes_section(changes: list | None, section) -> tuple[str, str]:
 
     body, text_lines = "", []
     bridges = ""
-    for ch in changes:
-        try:
-            block_html, block_text = _receipt_block(ch, money, signed_money, esc)
-            bridge_html = (
-                _bridge_block(ch, money, signed_money, esc)
-                if ch.math and ch.old_value is not None and ch.new_value is not None else ""
-            )
-        except Exception:  # noqa: BLE001 -- one figure's rendering failure must not drop the section
-            logger.exception("What changed: skipping %s (render failed)", getattr(ch, "key", "?"))
-            continue
-        body += block_html
-        text_lines += block_text
-        bridges += bridge_html
+    for group in _fold_groups(changes):
+        # The lead is the first figure with math to show (else the first).
+        lead = next((g for g in group if g.math and g.old_value is not None and g.new_value is not None), group[0])
+        # A group that fails to render falls back to each of its figures alone.
+        attempts = [group] if len(group) > 1 else [[g] for g in group]
+        for members in attempts:
+            try:
+                first = lead if lead in members else members[0]
+                block_html, block_text = _receipt_block(first, money, signed_money, esc, group=members)
+                bridge_html = (
+                    _bridge_block(first, money, signed_money, esc, group=members)
+                    if first.math and first.old_value is not None and first.new_value is not None else ""
+                )
+            except Exception:  # noqa: BLE001 -- one figure's rendering failure must not drop the section
+                logger.exception("What changed: skipping %s (render failed)",
+                                 [getattr(g, "key", "?") for g in members])
+                if len(members) > 1:
+                    attempts += [[g] for g in members]
+                continue
+            body += block_html
+            text_lines += block_text
+            bridges += bridge_html
 
     if not body:
         return "", ""

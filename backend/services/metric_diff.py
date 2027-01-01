@@ -54,6 +54,10 @@ class Cause:
     rows: tuple[tuple[str, Decimal | None], ...] = ()  # (name, amount) per item, for the app
     short: str = ""  # headline form of a line cause, without its amount
     parent_key: str = ""  # set on a "Same causes as ..." placeholder: the listed figure it points at
+    # What a row's stored amount multiplies by to read as money in (+) / out (-):
+    # +1 for checking rows (stored positive = credit), -1 for card rows (stored
+    # positive = charge), 0 when unknown (shown unsigned).
+    flow: int = 0
 
 
 def money(amount: Decimal) -> str:
@@ -266,13 +270,14 @@ def _unmatched_gone(pending: list[_Item], posted: list[_Item]) -> list[_Item]:
     return [p for p in left if not _take_split(posted, p)]
 
 
-def _group(kind_text: str, owner: str, items: list[_Item], *, plural: str, singular: str) -> Cause:
+def _group(kind_text: str, owner: str, items: list[_Item], *, plural: str, singular: str,
+           flow: int = 0) -> Cause:
     noun = singular if len(items) == 1 else plural
     head = kind_text.format(owner=owner, noun=noun)
     shown = tuple(f"{i.name} {money(i.amount)}" for i in items)
     rows = tuple((i.name, i.amount) for i in items)
     total = sum((i.amount for i in items), start=Decimal("0"))
-    return Cause(f"{head}: {', '.join(shown)}", total, head=head, items=shown, rows=rows)
+    return Cause(f"{head}: {', '.join(shown)}", total, head=head, items=shown, rows=rows, flow=flow)
 
 
 def _by_owner(items: list[_Item]) -> list[tuple[int, str, list[_Item]]]:
@@ -316,6 +321,7 @@ def _source_causes(
     causes += _grouped_causes(
         new_pending, gone_pending, posted, lambda oid: _feeds_card(metric_key, oid),
         pending_noun=("charge", "charges"), posted_noun=("transaction", "transactions"),
+        flow=-1,  # card rows: stored positive = charge = money out
     )
 
     # Checking rows, on the primary checking account.
@@ -342,12 +348,13 @@ def _source_causes(
         lambda _oid: _feeds_checking_pending(metric_key),
         pending_noun=("charge", "charges"), posted_noun=("transaction", "transactions"),
         posted_feeds=lambda _oid: _feeds_checking_posted(metric_key),
+        flow=1,  # checking rows: stored positive = credit = money in
     )
     return causes
 
 
 def _grouped_causes(new_pending, gone_pending, posted, feeds, *, pending_noun, posted_noun,
-                    posted_feeds=None) -> list[Cause]:
+                    flow: int, posted_feeds=None) -> list[Cause]:
     posted_feeds = posted_feeds or feeds
     owners = sorted({i.owner_id for i in [*new_pending, *gone_pending, *posted]})
     out: list[Cause] = []
@@ -359,7 +366,7 @@ def _grouped_causes(new_pending, gone_pending, posted, feeds, *, pending_noun, p
         ):
             mine = [r for r in rows if r.owner_id == oid]
             if mine and gate(oid):
-                out.append(_group(text, mine[0].owner, mine, singular=noun[0], plural=noun[1]))
+                out.append(_group(text, mine[0].owner, mine, singular=noun[0], plural=noun[1], flow=flow))
     return out
 
 
