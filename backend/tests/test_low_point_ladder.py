@@ -114,12 +114,12 @@ def test_estimate_then_actual_diff_names_both():
     assert old is not None and new is not None
     assert replay(old) == before[4].projected_balance and replay(new) == after[4].projected_balance
     lines = math_lines(old, new)
-    assert [l.label for l in lines] == ["Forecast adjustments to today"]
-    parts = {p.label: p.delta for p in lines[0].parts}
+    assert [l.label for l in lines] == ["Forecast adjustments to today", "Money in"]
+    parts = {p.label: p.delta for l in lines for p in l.parts}
     assert parts == {
         "Payroll · pending deposit not counted": D("6515.72"),
         "Transfer from Savings · pending deposit not counted": D("2000.00"),
-        "Danny's Paycheck 2 (Dec 31) · estimate, not posted yet": D("-6600.00"),
+        "Danny's Paycheck 2 (Dec 31) · estimate": D("-6600.00"),
     }
     assert sum(parts.values()) == D("1915.72")
     assert new.result - old.result == D("1915.72")
@@ -204,3 +204,82 @@ def test_snapshot_values_unchanged(db_session, monkeypatch):
         assert children_consistent(ex)
     assert s.explain["lookahead_minimum"].rows[0].label == "Bank balance"
     assert s.explain["safety_margin"].rows[0].label == "Bank balance"
+
+
+def _entry(day, balance, txns=(), moved=False, delta=None):
+    return schemas.ForecastEntry(date=day, projected_balance=D(balance), transactions=list(txns),
+                                 anchor_moved=moved, anchor_delta=delta)
+
+
+def test_overdue_card_payoff_after_a_same_day_anchor_is_named():
+    """A payoff due Dec 31, unpaid on Jan 2, is replanned onto today after
+    today's auto anchor: it is in the walk balance, not in the bank's."""
+    as_of = date(2027, 1, 2)
+    payoff = _t("CC Payment: Visa", "-300.00", is_cc_payment=True, is_cc_locked=True)
+    days = [
+        _entry(date(2027, 1, 1), "1000.00", moved=True),
+        _entry(as_of, "700.00", [payoff], moved=True, delta=D("5.00")),
+        _entry(date(2027, 1, 3), "700.00"),
+    ]
+    ex = _bank_ladder(days, date(2027, 1, 3), "1000.00", as_of=as_of)
+    assert replay(ex) == D("700.00")
+    adj = next(r for r in ex.rows if r.label == "Forecast adjustments to today")
+    assert [c.label for c in adj.children] == ["CC Payment: Visa · overdue, not posted yet"]
+    assert adj.children[0].amount == D("-300.00")
+
+
+def test_payoff_due_today_that_the_anchor_overrode_is_not_named():
+    """The same payoff line, but the anchor already replaced the balance: the
+    payoff is not in the walk balance, so nothing is named for it."""
+    as_of = date(2027, 1, 2)
+    payoff = _t("CC Payment: Visa", "-300.00", is_cc_payment=True, is_cc_locked=True)
+    days = [_entry(date(2027, 1, 1), "1000.00", moved=True),
+            _entry(as_of, "1000.00", [payoff], moved=True, delta=D("300.00"))]
+    ex = _bank_ladder(days, as_of, "1000.00", as_of=as_of)
+    assert [r.label for r in ex.rows] == ["Bank balance", "t"]
+
+
+def test_a_bill_turning_due_unposted_does_not_move_rows():
+    """Yesterday the bill was ahead; today its date arrived, it is still
+    unposted (no anchor moved, bank unchanged): same row, same label."""
+    bill = _t("Rent", "-300.00", recurring_item_id=1)
+    yesterday = _walk("1000.00", {1: [bill], 3: [_t("Gift", "-10.00")]}, first=date(2026, 12, 31))
+    today = _walk("1000.00", {0: [bill], 2: [_t("Gift", "-10.00")]}, first=date(2027, 1, 1))
+    # walk seeds differ by construction; make yesterday's opening (Dec 31) and today's (Jan 1) both explained by the same bank balance
+    yesterday = [d.model_copy(update={"projected_balance": d.projected_balance}) for d in yesterday]
+    old = _bank_ladder(yesterday, date(2027, 1, 3), "1000.00", as_of=date(2026, 12, 31))
+    new = _bank_ladder(today, date(2027, 1, 3), "1000.00", as_of=date(2027, 1, 1))
+    assert replay(old) == replay(new)
+    assert math_lines(old, new) == []
+    assert "Rent (Jan 1) · estimate" in [c.label for r in new.rows if r.label == "Bills" for c in r.children]
+
+
+def _fallback_snapshot(db_session, monkeypatch, ladder):
+    from backend.services import budget_snapshot
+    _pin_today(monkeypatch, HEADLINE_TODAY)
+    user, checking = _headline_fixture(db_session)
+    real = budget_snapshot.low_point_ladder
+    monkeypatch.setattr(budget_snapshot, "low_point_ladder", lambda *a, **kw: ladder(real, *a, **kw))
+    return compute_budget_snapshot(db_session, user, checking.id, as_of=HEADLINE_TODAY)
+
+
+def _assert_single_rows(s):
+    assert (s.safety_margin, s.lookahead_minimum, s.next_month_minimum) == (
+        D("16251.56"), D("16351.56"), D("21176.95"))
+    assert s.explain["safety_margin"].rows[0].label.startswith("Lowest point through")
+    for key in ("lookahead_minimum", "next_month_minimum"):
+        ex = s.explain[key]
+        assert [r.label for r in ex.rows] == ["Lowest projected checking balance", ex.title]
+        assert replay(ex) == ex.result
+    assert replay(s.explain["safety_margin"]) == s.safety_margin
+
+
+def test_snapshot_falls_back_to_single_rows_when_no_ladder(db_session, monkeypatch):
+    _assert_single_rows(_fallback_snapshot(db_session, monkeypatch, lambda real, *a, **kw: None))
+
+
+def test_snapshot_falls_back_when_a_ladder_disagrees_with_the_low(db_session, monkeypatch):
+    def off_by_a_cent(real, *a, **kw):
+        ex = real(*a, **kw)
+        return ex.model_copy(update={"result": ex.result + D("0.01")})
+    _assert_single_rows(_fallback_snapshot(db_session, monkeypatch, off_by_a_cent))

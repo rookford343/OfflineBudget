@@ -20,10 +20,12 @@ to the walk's balance at the close of `as_of`, each piece named:
   bank balance, left to the walk's projected bill, so it is positive;
 - a walk line dated today that the bank balance does not hold (`<name> · not
   in bank balance yet`: payment sent/in transit);
-- a projected entry dated on or before `as_of` that the walk still counts
-  after its last moved checkpoint (`<name> (<Mon D>) · estimate, not posted
-  yet`): the unmatched past-dated paycheck or bill; it leaves when its actual
-  matches it;
+- a card payoff replanned onto today after a same-day anchor (`<name> ·
+  overdue, not posted yet`), named only when it explains the remaining gap;
+- (projected entries dated on or before `as_of` that the walk still counts
+  after its last moved checkpoint are NOT adjustments: they sit in their kind
+  row as `<name> (<Mon D>) · estimate`, the label they had while ahead, so an
+  unposted bill turning due does not move rows;)
 - `Other difference`, only for any residual, so the ladder always replays.
 
 Without `bank_balance` (callers that have no account) the ladder starts on the
@@ -59,12 +61,24 @@ def _group(t: schemas.ForecastTransaction) -> str:
     return "Other planned"
 
 
+def _is_card_line(t: schemas.ForecastTransaction) -> bool:
+    return t.amount < 0 and (t.is_cc_payment or t.is_cc_locked or t.name.startswith(_CARD_PREFIXES))
+
+
+def _last_anchor(days: list, opening_idx: int) -> int:
+    """Index of the last day up to the opening day whose checkpoint moved the
+    balance (-1 if none): entries on or before it are absorbed by that anchor."""
+    return max((i for i in range(opening_idx + 1) if getattr(days[i], "anchor_moved", False)), default=-1)
+
+
 def _adjustments(
     days: list[schemas.ForecastEntry], opening_idx: int, as_of: date,
-    bank_balance: Decimal, pending_rows: Sequence,
+    bank_balance: Decimal, pending_rows: Sequence, counted: Decimal,
 ) -> list[schemas.ExplainChild]:
     """Children that reconcile the bank balance to the walk's close-of-today
-    balance (see the module docstring); they always sum to the difference."""
+    balance less `counted` (the projected entries dated today or earlier, which
+    the ladder lists in their kind rows); see the module docstring. They always
+    sum to that difference."""
     opening = days[opening_idx]
     out: list[schemas.ExplainChild] = []
     named = [Decimal("0")]
@@ -84,14 +98,25 @@ def _adjustments(
     for t in opening.transactions:
         if t.is_pending and t.name not in pending_names:
             _add(f"{t.name} · not in bank balance yet", t.amount)
-    # Projected entries still counted after the last checkpoint that moved the balance.
-    last_anchor = max((i for i in range(opening_idx + 1) if getattr(days[i], "anchor_moved", False)), default=-1)
-    for day in days[last_anchor + 1:opening_idx + 1]:
-        for t in day.transactions:
-            if t.is_actual or t.is_pending:
-                continue
-            _add(f"{t.name} ({day.date:%b %-d}) · estimate, not posted yet", t.amount)
-    residual = opening.projected_balance - bank_balance - named[0]
+    # A card payoff replanned onto today after a same-day anchor (overdue,
+    # unpaid): not actual, not pending, added after the anchor, so it is in the
+    # walk balance but not in the bank's. Named only when it explains the
+    # whole remaining difference exactly (a payoff due today that the anchor
+    # overrode is not in the balance and must not be named).
+    residual = opening.projected_balance - bank_balance - counted - named[0]
+    if _last_anchor(days, opening_idx) == opening_idx:
+        overdue = [
+            t for t in opening.transactions
+            if not t.is_actual and not t.is_pending and _is_card_line(t)
+        ]
+        total = [Decimal("0")]
+        for t in overdue:
+            line_amount = t.amount
+            total[0] += line_amount
+        if overdue and total[0] == residual:
+            for t in overdue:
+                _add(f"{t.name} · overdue, not posted yet", t.amount)
+            residual -= total[0]
     if residual:
         _add("Other difference", residual)
     return out
@@ -128,6 +153,24 @@ def low_point_ladder(
         slot[0] += amount
         totals[group][0] += amount
 
+    # Projected entries dated today or earlier that the walk still counts (after
+    # the last checkpoint that moved the balance) stay in their kind row with the
+    # same label they had while still ahead, so an unposted bill that becomes due
+    # does not move rows between emails. Only with a bank balance to start from.
+    counted_sum = [Decimal("0")]
+    if bank_balance is not None:
+        for day in days[_last_anchor(days, opening_idx) + 1:opening_idx + 1]:
+            for t in day.transactions:
+                if t.is_actual or t.is_pending:
+                    continue
+                group = _group(t)
+                _put(group, f"{t.name} ({day.date:%b %-d}) · estimate",
+                     t.amount if group == "Money in" else -t.amount, child_note(t) if child_note else None)
+                line_amount = t.amount
+                counted_sum[0] += line_amount
+
+    counted = counted_sum[0]
+
     for day in days[opening_idx + 1:low_idx + 1]:
         stamp = f"{day.date:%b %-d}"
         for t in day.transactions:
@@ -148,10 +191,10 @@ def low_point_ladder(
             "Bank balance", bank_balance, note=start_note,
             informational_children=start_informational_children,
         )
-        adjustments = _adjustments(days, opening_idx, as_of, bank_balance, pending_rows)
+        adjustments = _adjustments(days, opening_idx, as_of, bank_balance, pending_rows, counted)
         if adjustments:
             builder.add(
-                "Forecast adjustments to today", opening.projected_balance - bank_balance,
+                "Forecast adjustments to today", opening.projected_balance - bank_balance - counted,
                 children=adjustments,
             )
     for group, items in groups.items():
