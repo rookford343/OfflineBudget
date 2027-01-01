@@ -22,7 +22,7 @@ from backend.services.forecast_engine import (
     _card_payoff_date_for_charge, _most_recent_occurrence_on_or_before, _next_occurrence_on_or_after,
 )
 from backend.services.card_spending import card_month_spending
-from backend.services.pending import card_pending
+from backend.services.pending import card_pending, checking_balance_with_pending, checking_pending_rows
 from backend.services.card_bill_early_charge import CardBill, EarlyCharge, early_charges
 from backend.services.card_payment_model import CardPayment
 from backend.services.month_base import build_month_base, card_bill_occurrences
@@ -1195,11 +1195,17 @@ def compute_budget_snapshot(
     def _ladder_cc_note(t):
         return _cc_basis_note(t.basis) if t.name.startswith(("CC Payment: ", "CC Estimate: ")) else None
 
+    # The ladder starts on the bank balance (the checking_balance reading's figure).
+    _checking = db.get(models.Account, account_id)
+    _bank_kwargs = {} if _checking is None else {
+        "bank_balance": checking_balance_with_pending(db, _checking, as_of),
+        "pending_rows": checking_pending_rows(db, _checking, as_of),
+    }
     # Each low as a ladder of the walk entries behind it (low_point_explain);
     # None (the walk can't be replayed to that day) keeps today's single row.
     safety_ladder = low_point_ladder(
         lookahead_window.days, safety_low_date, as_of=as_of, title="Safety Margin",
-        note=safety_low_note, child_note=_ladder_cc_note,
+        note=safety_low_note, child_note=_ladder_cc_note, **_bank_kwargs,
     )
     safety_margin_builder = ExplainBuilder("Safety Margin")
     if safety_ladder is not None and safety_ladder.result == safety_low_real:
@@ -1247,7 +1253,7 @@ def compute_budget_snapshot(
     )
     lookahead_explanation = low_point_ladder(
         display_window.days, display_min_date, as_of=as_of, title="3-month lowest point",
-        note=lookahead_note, note_on_result=True, child_note=_ladder_cc_note,
+        note=lookahead_note, note_on_result=True, child_note=_ladder_cc_note, **_bank_kwargs,
         start_informational_children=_recent_close_children(active_cards, as_of),
     )
     if lookahead_explanation is None or lookahead_explanation.result != display_min:
@@ -1257,7 +1263,7 @@ def compute_budget_snapshot(
         ).build(display_min)
     next_month_explanation = low_point_ladder(
         display_window.days, next_month_min_date, as_of=as_of, title=f"Lowest point in {next_month_label}",
-        note=next_month_note, note_on_result=True, child_note=_ladder_cc_note,
+        note=next_month_note, note_on_result=True, child_note=_ladder_cc_note, **_bank_kwargs,
     )
     if next_month_explanation is None or next_month_explanation.result != next_month_min:
         next_month_explanation = ExplainBuilder(f"Lowest point in {next_month_label}").start(

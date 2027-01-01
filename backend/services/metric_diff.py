@@ -158,11 +158,22 @@ def math_lines(old: schemas.Explanation, new: schemas.Explanation) -> list[schem
     lines: list[schemas.HistoryMathLine] = []
     for key in [*old_rows, *(k for k in new_rows if k not in old_rows)]:
         before, after = old_rows.get(key), new_rows.get(key)
-        sign = -1 if before is not None and before.op == "subtract" else 1
-        parts = [] if before is None or after is None else [
-            schemas.HistoryMathPart(label=c.label, delta=sign * ((c.new or Decimal("0")) - (c.old or Decimal("0"))))
-            for c in _child_changes(before, after, breakdown_only=True)
-        ]
+        sign = -1 if (before or after).op == "subtract" else 1
+        if before is None or after is None:
+            # A row that appeared or vanished (a ladder group that emptied or
+            # began): its own children are the parts, so the receipt still
+            # names the items. Informational children are not arithmetic.
+            only = after or before
+            side = 1 if before is None else -1
+            parts = [
+                schemas.HistoryMathPart(label=c.label, delta=side * sign * c.amount)
+                for c in only.children if abs(c.amount) >= CENT
+            ]
+        else:
+            parts = [
+                schemas.HistoryMathPart(label=c.label, delta=sign * ((c.new or Decimal("0")) - (c.old or Decimal("0"))))
+                for c in _child_changes(before, after, breakdown_only=True)
+            ]
         old_amt, new_amt = _signed(before), _signed(after)
         if before is not None and after is not None and old_amt == new_amt and not parts:
             continue

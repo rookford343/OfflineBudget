@@ -301,8 +301,9 @@ def test_safety_margin_panel_rows_sum_to_the_safety_low(db_session, monkeypatch)
 
     snap = compute_budget_snapshot(db_session, user, acct.id, as_of=TODAY)
     rows = snap.explain["safety_margin"].rows
-    assert rows[0].op == "start" and rows[0].label == "Checking now"
-    ladder = [r for r in rows if r.op in ("start",) or r.label in ("Money in", "Bills", "Card payments", "Other planned")]
+    assert rows[0].op == "start" and rows[0].label == "Bank balance"
+    ladder = [r for r in rows if r.op in ("start",) or r.label in (
+        "Forecast adjustments to today", "Money in", "Bills", "Card payments", "Other planned")]
     ladder_low = ladder[0].amount
     for r in ladder[1:]:
         ladder_low += r.amount if r.op == "add" else -r.amount

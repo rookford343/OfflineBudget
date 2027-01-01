@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 from backend import models
 from backend.schemas import UserUpdate
+from backend.services.explain import replay
 from backend.services.budget_snapshot import (
     DEFAULT_SAFETY_CUSHION, compute_budget_snapshot, lookahead_status,
 )
@@ -87,9 +88,9 @@ def test_safety_margin_reads_next_months_low_not_the_3_month_low(db_session, mon
     # rule it was -$1,600.00.
     assert snap.safety_margin == Decimal("3100.00")
     ex = snap.explain["safety_margin"]
-    assert ex.rows[0].label == "Checking now"
-    assert ex.rows[0].amount == Decimal("3100.00")
-    assert "through Apr 30" in ex.rows[0].note
+    assert ex.rows[0].label == "Bank balance"
+    assert replay(ex) == Decimal("3100.00")
+    assert "through Apr 30" in str(ex)
     assert ex.result == snap.safety_margin
 
 

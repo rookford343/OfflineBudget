@@ -9,11 +9,27 @@ build_forecast call) and changes no number, only the explanation's shape:
     - Card payments     statement payoffs and cycle estimates
     - Other planned     transfers out, one-offs, savings, balance corrections
 
-Opening rule (why a plain day rollover does not churn): the walk anchors each
-day to its checkpoint, so the balance on `as_of` already holds everything
-posted through today (and today's pending lines). Entries dated on or before
-`as_of` are therefore inside "Checking now" and are not listed; only entries
-after `as_of` are children. A day that rolls over with nothing on it leaves
+Opening rule. With the bank balance known (`bank_balance`, the same figure the
+`checking_balance` reading shows: posted plus every live pending row) the
+ladder starts on it and one `Forecast adjustments to today` row reconciles it
+to the walk's balance at the close of `as_of`, each piece named:
+
+- a pending credit (`<desc> · pending deposit not counted`): the bank balance
+  holds it, the walk counts only pending card DEBITS, so it is negative;
+- a pending non-card debit (`<desc> · pending charge not counted`): in the
+  bank balance, left to the walk's projected bill, so it is positive;
+- a walk line dated today that the bank balance does not hold (`<name> · not
+  in bank balance yet`: payment sent/in transit);
+- a projected entry dated on or before `as_of` that the walk still counts
+  after its last moved checkpoint (`<name> (<Mon D>) · estimate, not posted
+  yet`): the unmatched past-dated paycheck or bill; it leaves when its actual
+  matches it;
+- `Other difference`, only for any residual, so the ladder always replays.
+
+Without `bank_balance` (callers that have no account) the ladder starts on the
+walk's own balance as `Checking now`. Either way only entries after `as_of`
+become Money in / Bills / Card payments / Other planned children. A day that
+rolls over with nothing on it, and a bank balance that did not move, leave
 every row and child unchanged, so the receipt diff stays empty.
 
 Row labels are stable (no dates); child labels are `<entry> (<Mon D>)`, plus
@@ -25,7 +41,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Callable
+from typing import Callable, Sequence
 
 from backend import schemas
 from backend.services.explain import ExplainBuilder, replay
@@ -43,10 +59,49 @@ def _group(t: schemas.ForecastTransaction) -> str:
     return "Other planned"
 
 
+def _adjustments(
+    days: list[schemas.ForecastEntry], opening_idx: int, as_of: date,
+    bank_balance: Decimal, pending_rows: Sequence,
+) -> list[schemas.ExplainChild]:
+    """Children that reconcile the bank balance to the walk's close-of-today
+    balance (see the module docstring); they always sum to the difference."""
+    opening = days[opening_idx]
+    out: list[schemas.ExplainChild] = []
+    named = [Decimal("0")]
+
+    def _add(label: str, amount: Decimal) -> None:
+        out.append(schemas.ExplainChild(label=label, amount=amount))
+        named[0] += amount
+
+    walk_pending = {t.name for t in opening.transactions if t.is_pending}
+    for r in pending_rows:
+        amount = Decimal(str(r.amount))
+        if amount > 0:
+            _add(f"{r.description} · pending deposit not counted", -amount)
+        elif f"Pending: {r.description}" not in walk_pending:
+            _add(f"{r.description} · pending charge not counted", -amount)
+    pending_names = {f"Pending: {r.description}" for r in pending_rows}
+    for t in opening.transactions:
+        if t.is_pending and t.name not in pending_names:
+            _add(f"{t.name} · not in bank balance yet", t.amount)
+    # Projected entries still counted after the last checkpoint that moved the balance.
+    last_anchor = max((i for i in range(opening_idx + 1) if getattr(days[i], "anchor_moved", False)), default=-1)
+    for day in days[last_anchor + 1:opening_idx + 1]:
+        for t in day.transactions:
+            if t.is_actual or t.is_pending:
+                continue
+            _add(f"{t.name} ({day.date:%b %-d}) · estimate, not posted yet", t.amount)
+    residual = opening.projected_balance - bank_balance - named[0]
+    if residual:
+        _add("Other difference", residual)
+    return out
+
+
 def low_point_ladder(
     days: list[schemas.ForecastEntry], low_date: date | None, *,
     as_of: date, title: str, note: str | None = None,
     start_label: str = "Checking now", note_on_result: bool = False,
+    bank_balance: Decimal | None = None, pending_rows: Sequence = (),
     child_note: Callable[[schemas.ForecastTransaction], str | None] | None = None,
     start_note: str | None = None,
     start_informational_children: list[schemas.ExplainChild] | None = None,
@@ -80,13 +135,25 @@ def low_point_ladder(
             label = f"{t.name} ({stamp})" + ("" if t.is_actual else " · estimate")
             amount = t.amount if group == "Money in" else -t.amount
             _put(group, label, amount, child_note(t) if child_note else None)
-        if day.anchor_moved and day.anchor_delta is not None:
+        if getattr(day, "anchor_moved", False) and getattr(day, "anchor_delta", None) is not None:
             _put("Other planned", f"Balance correction ({stamp})", -day.anchor_delta, None)
 
-    builder = ExplainBuilder(title).start(
-        start_label, opening.projected_balance, note=start_note,
-        informational_children=start_informational_children,
-    )
+    if bank_balance is None:
+        builder = ExplainBuilder(title).start(
+            start_label, opening.projected_balance, note=start_note,
+            informational_children=start_informational_children,
+        )
+    else:
+        builder = ExplainBuilder(title).start(
+            "Bank balance", bank_balance, note=start_note,
+            informational_children=start_informational_children,
+        )
+        adjustments = _adjustments(days, opening_idx, as_of, bank_balance, pending_rows)
+        if adjustments:
+            builder.add(
+                "Forecast adjustments to today", opening.projected_balance - bank_balance,
+                children=adjustments,
+            )
     for group, items in groups.items():
         if not items:
             continue

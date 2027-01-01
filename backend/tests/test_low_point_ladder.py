@@ -86,29 +86,71 @@ def test_low_on_the_opening_day_is_just_the_start():
     assert replay(ex) == days[0].projected_balance
 
 
+class _Pending:
+    def __init__(self, description, amount):
+        self.description, self.amount = description, D(amount)
+
+
+def _bank_ladder(days, low_date, bank, pending=(), as_of=AS_OF):
+    return low_point_ladder(days, low_date, as_of=as_of, title="t", note="n",
+                            bank_balance=D(bank), pending_rows=list(pending))
+
+
 def test_estimate_then_actual_diff_names_both():
-    """Dan's worked example: the Dec 31 paycheck estimate is replaced by the
-    actual payroll, and the real savings transfer posts."""
-    before = _walk("5000.00", {
-        1: [_t("Danny's Paycheck 2", "6600.00")],
-        3: [_t("Rent", "-3000.00", recurring_item_id=1)],
-    })
-    after = _walk("5000.00", {
-        1: [_t("Payroll", "6515.72", actual=True), _t("Transfer from Savings", "2000.00", actual=True, is_transfer=True)],
-        3: [_t("Rent", "-3000.00", recurring_item_id=1)],
-    })
-    low = date(2027, 1, 2)
-    old, new = _ladder(before, low), _ladder(after, low)
+    """Dan's real case. Before: payroll and a transfer are pending credits the
+    walk does not count, and the Dec 31 paycheck estimate (unmatched, past
+    dated) is still in the walk. After: both posted, the estimate matched. The
+    bank balance reads the same both times."""
+    as_of = date(2027, 1, 1)
+    first = date(2026, 12, 30)
+    rent = _t("Rent", "-3000.00", recurring_item_id=1)
+    # walk balance at the close of Jan 1 = bank 9391.95 - 8515.72 (pending credits) + 6600 estimate
+    before = _walk("876.23", {1: [_t("Danny's Paycheck 2", "6600.00", recurring_item_id=19)], 4: [rent]}, first=first)
+    after = _walk("9391.95", {4: [rent]}, first=first)
+    low = date(2027, 1, 3)
+    pend = [_Pending("Payroll", "6515.72"), _Pending("Transfer from Savings", "2000.00")]
+    old = _bank_ladder(before, low, "9391.95", pend, as_of)
+    new = _bank_ladder(after, low, "9391.95", (), as_of)
+    assert old is not None and new is not None
+    assert replay(old) == before[4].projected_balance and replay(new) == after[4].projected_balance
     lines = math_lines(old, new)
-    assert [l.label for l in lines] == ["Money in"]
+    assert [l.label for l in lines] == ["Forecast adjustments to today"]
     parts = {p.label: p.delta for p in lines[0].parts}
     assert parts == {
-        "Danny's Paycheck 2 (Dec 31) · estimate": D("-6600.00"),
-        "Payroll (Dec 31)": D("6515.72"),
-        "Transfer from Savings (Dec 31)": D("2000.00"),
+        "Payroll · pending deposit not counted": D("6515.72"),
+        "Transfer from Savings · pending deposit not counted": D("2000.00"),
+        "Danny's Paycheck 2 (Dec 31) · estimate, not posted yet": D("-6600.00"),
     }
     assert sum(parts.values()) == D("1915.72")
     assert new.result - old.result == D("1915.72")
+    assert not any(l.label == "Bank balance" for l in lines)
+
+
+def test_bill_posting_on_its_projected_date_names_both_lines():
+    """Yesterday's ladder lists the bill as an estimate after today; today the
+    bank holds it, so Bank balance falls and the bill's child leaves Bills."""
+    bill = _t("Rent", "-300.00", recurring_item_id=1)
+    yesterday = _walk("1000.00", {1: [bill], 3: [_t("Gift", "-10.00")]})
+    today = _walk("700.00", {2: [_t("Gift", "-10.00")]}, first=date(2026, 12, 31))
+    low = date(2027, 1, 2)
+    old = _bank_ladder(yesterday, low, "1000.00")
+    new = _bank_ladder(today, low, "700.00", as_of=date(2026, 12, 31))
+    lines = {l.label: l for l in math_lines(old, new)}
+    assert set(lines) == {"Bank balance", "Bills"}
+    assert lines["Bank balance"].new - lines["Bank balance"].old == D("-300.00")
+    assert [p.label for p in lines["Bills"].parts] == ["Rent (Dec 31) · estimate"]
+    assert new.result == old.result
+
+
+def test_other_difference_and_pending_charge_keep_the_ladder_replaying():
+    days = _walk("1000.00", {1: [_t("Paycheck", "500.00")]})
+    ex = _bank_ladder(days, days[1].date, "1040.00", [_Pending("Coffee", "-15.00")])
+    assert replay(ex) == days[1].projected_balance
+    adj = next(r for r in ex.rows if r.label == "Forecast adjustments to today")
+    assert [c.label for c in adj.children] == ["Coffee · pending charge not counted", "Other difference"]
+    assert adj.amount == D("-40.00") and children_consistent(ex)
+    flat = _bank_ladder(days, days[1].date, "1000.00")
+    assert [r.label for r in flat.rows][:2] == ["Bank balance", "Money in"]
 
 
 def test_rollover_without_new_activity_has_no_math_lines():
@@ -160,5 +202,5 @@ def test_snapshot_values_unchanged(db_session, monkeypatch):
         ex = s.explain[key]
         assert replay(ex) == ex.result == total
         assert children_consistent(ex)
-    assert s.explain["lookahead_minimum"].rows[0].label == "Checking now"
-    assert s.explain["safety_margin"].rows[0].label == "Checking now"
+    assert s.explain["lookahead_minimum"].rows[0].label == "Bank balance"
+    assert s.explain["safety_margin"].rows[0].label == "Bank balance"

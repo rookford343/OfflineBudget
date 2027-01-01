@@ -1,6 +1,7 @@
 from datetime import date
 from unittest.mock import patch
 from backend.services.budget_snapshot import compute_budget_snapshot
+from backend import schemas
 from backend.services.explain import replay, children_consistent
 from backend.tests.test_budget_snapshot import _seed_spreadsheet_scenario, _fake_quarter_min
 
@@ -56,5 +57,9 @@ def test_last_week_of_month_is_a_single_step(db_session):
 def test_safety_margin_starts_at_the_lowest_point(db_session):
     snap = _snapshot(db_session, date(2026, 8, 7))
     ex = snap.explain["safety_margin"]
-    assert ex.rows[0].amount == snap.lookahead_minimum
-    assert [r.op for r in ex.rows] == ["start", "subtract", "add", "result"]
+    # The ladder (bank balance, adjustments, later entries) replays to the low,
+    # then the card-bill rows follow.
+    head = [r for r in ex.rows if r.label not in ("This month's card bills", "Card bills already charged", "Safety Margin")]
+    assert ex.rows[0].label == "Bank balance"
+    assert replay(schemas.Explanation(title="t", result=snap.lookahead_minimum, rows=head)) == snap.lookahead_minimum
+    assert [r.op for r in ex.rows][-3:] == ["subtract", "add", "result"]
